@@ -11,7 +11,7 @@ function Tournaments() {
   return (
     <ul>
       {data?.data.map((t: any) => (
-        <li key={t.id}>{t.name} ({t.game})</li>
+        <li key={t.id}>{t.tournamentName} ({t.country}, {t.startDate})</li>
       ))}
     </ul>
   );

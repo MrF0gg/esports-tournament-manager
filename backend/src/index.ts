@@ -15,7 +15,7 @@ app.get("/tournaments", async (_req, res) => {
   const rows = await db.select().from(tournaments);
   res.setHeader("x-total-count", rows.length);
   res.setHeader("Access-Control-Expose-Headers", "x-total-count");
-  res.json(rows);
+  res.json(rows.map((r) => ({ id: r.tournamentId, ...r })));
 });
 
 const port = Number(process.env.PORT) || 4000;
