@@ -58,7 +58,7 @@ const handles = [
 ];
 
 async function main() {
-  await db.execute(sql`TRUNCATE users, games, venues, sponsors, prizes, referees, teams, alliances, tournaments RESTART IDENTITY CASCADE`);
+  await db.execute(sql`TRUNCATE users, game, venue, sponsor, prize, referee, team, alliance, tournament RESTART IDENTITY CASCADE`);
 
   const adminPw = await bcrypt.hash("Admin123!", 10);
   const userPw = await bcrypt.hash("Password123!", 10);
@@ -128,13 +128,13 @@ async function main() {
   };
   const venuesIn = (country: string) => venues.filter((v) => v.country === country);
 
-  async function insertMatch(tid: number, name: string, time: Date, round: number, result: string,
+  async function insertMatch(tid: number, name: string, time: Date, round: number, winner: string,
     game: string, venueId: number, teamsIn: [string, string]) {
     const [m] = await db.insert(s.matches).values({
-      matchName: name, scheduledTime: time, round, result, tournamentId: tid, venueId,
+      matchName: name, scheduledTime: time, round, tournamentId: tid, venueId,
       refereeId: refFor(game, time.getUTCHours()), gameName: game,
     }).returning();
-    await db.insert(s.teamMatches).values(teamsIn.map((t) => ({ matchId: m.matchId, teamName: t })));
+    await db.insert(s.teamsInMatch).values({ matchId: m.matchId, team1: teamsIn[0], team2: teamsIn[1], winner });
     const size = gameRows.find((g) => g.gameName === game)!.teamSize;
     const lineup = teamsIn.flatMap((t) => {
       const i = teamNames.indexOf(t);
@@ -174,7 +174,7 @@ async function main() {
         const loserScore = (i / 2 + round) % 2;
         const stage = alive.length === 2 ? "Final" : alive.length === 4 ? "Semi-final" : "Quarter-final";
         const m = await insertMatch(row.tournamentId, `${t.name} - ${stage} ${i / 2 + 1}`,
-          addDays(start, round - 1, 12 + (i / 2) * 3), round, `${win} won 2-${loserScore}`, t.game,
+          addDays(start, round - 1, 12 + (i / 2) * 3), round, win, t.game,
           vs[(i / 2) % vs.length].venueId, [a, b]);
         (losersByRound[round] ??= []).push(lose);
         next.push(win);
@@ -216,13 +216,13 @@ async function main() {
       const a = allianceTeams[0][k], b = allianceTeams[1][k];
       const win = k === 2 ? b : a;
       await insertMatch(row.tournamentId, `${t.name} - ${t.games[k]}`, addDays(start, 0, 10 + k * 3), 1,
-        `${win} won 2-${k === 2 ? 0 : 1}`, t.games[k], vs[k % vs.length].venueId, [a, b]);
+        win, t.games[k], vs[k % vs.length].venueId, [a, b]);
     }
   }
 
   for (const dp of disputes) {
     await db.insert(s.disputes).values({
-      username: dp.leader, matchId: dp.matchId, description: dp.text, status: "rejected",
+      leaderName: dp.leader, matchId: dp.matchId, description: dp.text, status: "rejected",
       date: new Date("2026-03-11T09:00:00Z"),
     });
   }

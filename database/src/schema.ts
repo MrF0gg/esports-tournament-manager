@@ -20,26 +20,26 @@ export const users = pgTable("users", {
   banned: boolean("banned").default(false).notNull(),
 });
 
-export const admins = pgTable("admins", {
+export const admins = pgTable("admin", {
   username: varchar("username", { length: 50 }).primaryKey()
     .references(() => users.username, { onDelete: "cascade", onUpdate: "cascade" }),
   appointedDate: date("appointed_date").defaultNow().notNull(),
 });
 
-export const organizers = pgTable("organizers", {
+export const organizers = pgTable("organizer", {
   username: varchar("username", { length: 50 }).primaryKey()
     .references(() => users.username, { onDelete: "cascade", onUpdate: "cascade" }),
   organizationName: varchar("organization_name", { length: 100 }).notNull(),
 });
 
-export const players = pgTable("players", {
+export const players = pgTable("player", {
   username: varchar("username", { length: 50 }).primaryKey()
     .references(() => users.username, { onDelete: "cascade", onUpdate: "cascade" }),
   rating: integer("rating").default(1000).notNull(),
 }, (t) => [check("players_rating_nonneg", sql`${t.rating} >= 0`)]);
 
 // ---------- Ban (Admin 1 --- N User) ----------
-export const bans = pgTable("bans", {
+export const bans = pgTable("banned_users", {
   username: varchar("username", { length: 50 }).notNull()
     .references(() => users.username, { onDelete: "cascade", onUpdate: "cascade" }),
   startDate: timestamp("start_date").notNull(),
@@ -52,21 +52,21 @@ export const bans = pgTable("bans", {
 ]);
 
 // ---------- GAME, SPONSOR, PRIZE, VENUE, REFEREE ----------
-export const games = pgTable("games", {
+export const games = pgTable("game", {
   gameName: varchar("game_name", { length: 100 }).primaryKey(),
   teamSize: integer("team_size").notNull(),
   category: varchar("category", { length: 50 }).notNull(),
   publisher: varchar("publisher", { length: 100 }).notNull(),
 }, (t) => [check("games_team_size_pos", sql`${t.teamSize} > 0`)]);
 
-export const sponsors = pgTable("sponsors", {
+export const sponsors = pgTable("sponsor", {
   sponsorId: serial("sponsor_id").primaryKey(),
   email: varchar("email", { length: 255 }).notNull().unique(),
   sponsorName: varchar("sponsor_name", { length: 100 }).notNull(),
   industry: varchar("industry", { length: 100 }).notNull(),
 });
 
-export const prizes = pgTable("prizes", {
+export const prizes = pgTable("prize", {
   prizeId: serial("prize_id").primaryKey(),
   type: varchar("type", { length: 50 }).notNull(),
   amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
@@ -74,7 +74,7 @@ export const prizes = pgTable("prizes", {
 }, (t) => [check("prizes_amount_nonneg", sql`${t.amount} >= 0`)]);
 
 // Venue.Location is a composite attribute (Country, City, Street) -> flattened
-export const venues = pgTable("venues", {
+export const venues = pgTable("venue", {
   venueId: serial("venue_id").primaryKey(),
   venueName: varchar("venue_name", { length: 150 }).notNull(),
   country: varchar("country", { length: 60 }).notNull(),
@@ -83,19 +83,19 @@ export const venues = pgTable("venues", {
 });
 
 // Referee Manages Game (N:1) - a referee specializes in a single game
-export const referees = pgTable("referees", {
+export const referees = pgTable("referee", {
   refereeId: serial("referee_id").primaryKey(),
   refereeName: varchar("referee_name", { length: 100 }).notNull(),
   email: varchar("email", { length: 255 }).notNull().unique(),
   certificationLevel: integer("certification_level").notNull(),
-  gameName: varchar("game_name", { length: 100 }).notNull()
+  gameName: varchar("game", { length: 100 }).notNull()
     .references(() => games.gameName, { onUpdate: "cascade" }),
 }, (t) => [check("referees_cert_range", sql`${t.certificationLevel} BETWEEN 1 AND 5`)]);
 
 // ---------- TEAM / ALLIANCE ----------
 // Team.alliance_name (Team N --- Joins --- 1 Alliance) and Alliance.leading_team
 // (Team 1 --- Leads --- 1 Alliance, the founding team) reference each other.
-export const teams = pgTable("teams", {
+export const teams = pgTable("team", {
   teamName: varchar("team_name", { length: 100 }).primaryKey(),
   foundingDate: date("founding_date").notNull(),
   rating: integer("rating").default(1000).notNull(),
@@ -103,7 +103,7 @@ export const teams = pgTable("teams", {
     .references((): AnyPgColumn => alliances.allianceName, { onUpdate: "cascade", onDelete: "set null" }),
 }, (t) => [check("teams_rating_nonneg", sql`${t.rating} >= 0`)]);
 
-export const alliances = pgTable("alliances", {
+export const alliances = pgTable("alliance", {
   allianceName: varchar("alliance_name", { length: 100 }).primaryKey(),
   foundingDate: date("founding_date").notNull(),
   rating: integer("rating").default(1000).notNull(),
@@ -113,7 +113,7 @@ export const alliances = pgTable("alliances", {
 
 // ---------- PLAYER hierarchy (disjoint: Member | Leader) ----------
 // Member Belongs to Team (N:1) with relationship attribute Status (join request approval)
-export const members = pgTable("members", {
+export const members = pgTable("member", {
   username: varchar("username", { length: 50 }).primaryKey()
     .references(() => players.username, { onDelete: "cascade", onUpdate: "cascade" }),
   teamName: varchar("team_name", { length: 100 }).notNull()
@@ -122,7 +122,7 @@ export const members = pgTable("members", {
 }, (t) => [check("members_status_valid", sql`${t.status} IN ('pending','accepted')`)]);
 
 // Leader Leads Team (1:1, total on both sides)
-export const leaders = pgTable("leaders", {
+export const leaders = pgTable("leader", {
   username: varchar("username", { length: 50 }).primaryKey()
     .references(() => players.username, { onDelete: "cascade", onUpdate: "cascade" }),
   teamName: varchar("team_name", { length: 100 }).notNull().unique()
@@ -130,7 +130,7 @@ export const leaders = pgTable("leaders", {
 });
 
 // ---------- TOURNAMENT hierarchy (disjoint: Team Tournament | Alliance Tournament) ----------
-export const tournaments = pgTable("tournaments", {
+export const tournaments = pgTable("tournament", {
   tournamentId: serial("tournament_id").primaryKey(),
   tournamentName: varchar("tournament_name", { length: 150 }).notNull(),
   startDate: date("start_date").notNull(),
@@ -150,21 +150,21 @@ export const tournaments = pgTable("tournaments", {
 ]);
 
 // Team Tournament Has Game (N:1)
-export const teamTournaments = pgTable("team_tournaments", {
+export const teamTournaments = pgTable("team_tournament", {
   tournamentId: integer("tournament_id").primaryKey()
     .references(() => tournaments.tournamentId, { onDelete: "cascade" }),
   gameName: varchar("game_name", { length: 100 }).notNull()
     .references(() => games.gameName, { onUpdate: "cascade" }),
 });
 
-export const allianceTournaments = pgTable("alliance_tournaments", {
+export const allianceTournaments = pgTable("alliance_tournament", {
   tournamentId: integer("tournament_id").primaryKey()
     .references(() => tournaments.tournamentId, { onDelete: "cascade" }),
   numberOfGames: integer("number_of_games").notNull(),
 }, (t) => [check("alliance_tournaments_games_pos", sql`${t.numberOfGames} > 0`)]);
 
 // Alliance Tournament Has Game (M:N)
-export const allianceTournamentGames = pgTable("alliance_tournament_games", {
+export const allianceTournamentGames = pgTable("games_in_alliance_tournament", {
   tournamentId: integer("tournament_id").notNull()
     .references(() => allianceTournaments.tournamentId, { onDelete: "cascade" }),
   gameName: varchar("game_name", { length: 100 }).notNull()
@@ -172,7 +172,7 @@ export const allianceTournamentGames = pgTable("alliance_tournament_games", {
 }, (t) => [primaryKey({ columns: [t.tournamentId, t.gameName] })]);
 
 // Team In Team Tournament (M:N) attrs: Placement, Status
-export const teamTournamentTeams = pgTable("team_tournament_teams", {
+export const teamTournamentTeams = pgTable("teams_in_tournament", {
   tournamentId: integer("tournament_id").notNull()
     .references(() => teamTournaments.tournamentId, { onDelete: "cascade" }),
   teamName: varchar("team_name", { length: 100 }).notNull()
@@ -186,7 +186,7 @@ export const teamTournamentTeams = pgTable("team_tournament_teams", {
 ]);
 
 // Alliance In Alliance Tournament (M:N) attrs: Placement, Status
-export const allianceTournamentAlliances = pgTable("alliance_tournament_alliances", {
+export const allianceTournamentAlliances = pgTable("alliances_in_tournament", {
   tournamentId: integer("tournament_id").notNull()
     .references(() => allianceTournaments.tournamentId, { onDelete: "cascade" }),
   allianceName: varchar("alliance_name", { length: 100 }).notNull()
@@ -200,7 +200,7 @@ export const allianceTournamentAlliances = pgTable("alliance_tournament_alliance
 ]);
 
 // Tournament In Prize (M:N) attrs: Placement, Status (top 3 get prizes)
-export const tournamentPrizes = pgTable("tournament_prizes", {
+export const tournamentPrizes = pgTable("prizes_in_tournament", {
   tournamentId: integer("tournament_id").notNull()
     .references(() => tournaments.tournamentId, { onDelete: "cascade" }),
   prizeId: integer("prize_id").notNull()
@@ -216,19 +216,18 @@ export const tournamentPrizes = pgTable("tournament_prizes", {
 
 // ---------- MATCH ----------
 // Tournament Has Match (1:N), Match In Venue (N:1), Referee Manages Match (1:N), Match Has Game (N:1)
-export const matches = pgTable("matches", {
+export const matches = pgTable("match", {
   matchId: serial("match_id").primaryKey(),
   matchName: varchar("match_name", { length: 150 }).notNull(),
   scheduledTime: timestamp("scheduled_time").notNull(),
   round: integer("round").notNull(),
-  result: text("result"),
   tournamentId: integer("tournament_id").notNull()
     .references(() => tournaments.tournamentId, { onDelete: "cascade" }),
   venueId: integer("venue_id").notNull()
     .references(() => venues.venueId, { onUpdate: "cascade" }),
   refereeId: integer("referee_id").notNull()
     .references(() => referees.refereeId, { onUpdate: "cascade" }),
-  gameName: varchar("game_name", { length: 100 }).notNull()
+  gameName: varchar("game", { length: 100 }).notNull()
     .references(() => games.gameName, { onUpdate: "cascade" }),
 }, (t) => [
   check("matches_round_pos", sql`${t.round} > 0`),
@@ -237,16 +236,23 @@ export const matches = pgTable("matches", {
   unique("matches_referee_time_unique").on(t.refereeId, t.scheduledTime),
 ]);
 
-// Team Joins Match (M:N; exactly two teams per match is enforced by the application)
-export const teamMatches = pgTable("team_matches", {
-  matchId: integer("match_id").notNull()
+// Team Joins Match: a match is between exactly two teams (Team1, Team2); Winner is set once played
+export const teamsInMatch = pgTable("teams_in_match", {
+  matchId: integer("match_id").primaryKey()
     .references(() => matches.matchId, { onDelete: "cascade" }),
-  teamName: varchar("team_name", { length: 100 }).notNull()
+  team1: varchar("team1", { length: 100 }).notNull()
     .references(() => teams.teamName, { onUpdate: "cascade" }),
-}, (t) => [primaryKey({ columns: [t.matchId, t.teamName] })]);
+  team2: varchar("team2", { length: 100 }).notNull()
+    .references(() => teams.teamName, { onUpdate: "cascade" }),
+  winner: varchar("winner", { length: 100 })
+    .references(() => teams.teamName, { onUpdate: "cascade" }),
+}, (t) => [
+  check("teams_in_match_distinct", sql`${t.team1} <> ${t.team2}`),
+  check("teams_in_match_winner_valid", sql`${t.winner} IS NULL OR ${t.winner} IN (${t.team1}, ${t.team2})`),
+]);
 
 // Player Join Match (M:N), assigned by the team leader
-export const playerMatches = pgTable("player_matches", {
+export const playerMatches = pgTable("players_in_match", {
   matchId: integer("match_id").notNull()
     .references(() => matches.matchId, { onDelete: "cascade" }),
   username: varchar("username", { length: 50 }).notNull()
@@ -254,8 +260,8 @@ export const playerMatches = pgTable("player_matches", {
 }, (t) => [primaryKey({ columns: [t.matchId, t.username] })]);
 
 // Leader Dispute Match (N:M) attrs: Status, Date, Description
-export const disputes = pgTable("disputes", {
-  username: varchar("username", { length: 50 }).notNull()
+export const disputes = pgTable("dispute", {
+  leaderName: varchar("leader_name", { length: 50 }).notNull()
     .references(() => leaders.username, { onUpdate: "cascade" }),
   matchId: integer("match_id").notNull()
     .references(() => matches.matchId, { onDelete: "cascade" }),
@@ -263,6 +269,6 @@ export const disputes = pgTable("disputes", {
   status: varchar("status", { length: 20 }).default("pending").notNull(),
   description: text("description").notNull(),
 }, (t) => [
-  primaryKey({ columns: [t.username, t.matchId, t.date] }),
+  primaryKey({ columns: [t.leaderName, t.matchId] }),
   check("disputes_status_valid", sql`${t.status} IN ('pending','upheld','rejected')`),
 ]);
