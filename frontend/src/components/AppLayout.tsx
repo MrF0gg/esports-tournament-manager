@@ -2,10 +2,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Header, type HeaderProps, type ThemeMode } from "./Header";
 import {
   Sidebar,
+  getSidebarSectionsByRole,
   type SidebarNavItem,
   type SidebarSection,
+  type UserRole,
 } from "./Sidebar";
-
 const THEME_STORAGE_KEY = "esports-arena-theme";
 
 function getInitialTheme(): ThemeMode {
@@ -13,11 +14,11 @@ function getInitialTheme(): ThemeMode {
   const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
   return stored === "dark" ? "dark" : "light";
 }
-
 export interface AppLayoutProps {
   children?: ReactNode;
   title?: string;
   subtitle?: string;
+  userRole?: UserRole;
   sections?: SidebarSection[];
   activeItemId?: string;
   onSelectItem?: (item: SidebarNavItem) => void;
@@ -31,6 +32,7 @@ export function AppLayout({
   children,
   title,
   subtitle,
+  userRole,
   sections,
   activeItemId,
   onSelectItem,
@@ -40,6 +42,7 @@ export function AppLayout({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
 
+  const visibleSections = sections ?? getSidebarSectionsByRole(userRole);
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
@@ -64,7 +67,7 @@ export function AppLayout({
       data-theme={theme}
     >
       <Sidebar
-        sections={sections}
+        sections={visibleSections}
         activeItemId={activeItemId}
         onSelectItem={onSelectItem}
         collapsed={sidebarCollapsed}
@@ -82,6 +85,7 @@ export function AppLayout({
           onToggleTheme={() =>
             setTheme((prev) => (prev === "light" ? "dark" : "light"))
           }
+          accountRole={userRole}
           {...headerProps}
         />
 

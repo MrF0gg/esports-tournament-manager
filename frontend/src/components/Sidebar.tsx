@@ -19,6 +19,15 @@ import {
   Zap,
 } from "lucide-react";
 
+export type UserRole = "Player" | "Member" | "Leader" | "Organizer" | "Admin";
+
+export interface SidebarNavItem {
+  id: string;
+  label: string;
+  path: string;
+  icon: ReactNode;
+  roles?: UserRole[];
+}
 export interface SidebarNavItem {
   id: string;
   label: string;
@@ -53,38 +62,23 @@ export const DEFAULT_SIDEBAR_SECTIONS: SidebarSection[] = [
       {
         id: "dashboard",
         label: "Dashboard",
-        path: "/",
-        icon: (
-          <LayoutDashboard
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        path: "/dashboard",
+        roles: ["Player", "Member", "Leader", "Organizer", "Admin"],
+        icon: <LayoutDashboard size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
       {
         id: "tournaments",
         label: "Tournaments",
         path: "/tournaments",
-        icon: (
-          <Trophy
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Player", "Member", "Leader", "Organizer"],
+        icon: <Trophy size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
       {
         id: "matches",
         label: "Matches",
         path: "/matches",
-        icon: (
-          <Swords
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Player", "Member", "Leader", "Organizer"],
+        icon: <Swords size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
     ],
   },
@@ -96,37 +90,22 @@ export const DEFAULT_SIDEBAR_SECTIONS: SidebarSection[] = [
         id: "teams",
         label: "Teams",
         path: "/teams",
-        icon: (
-          <Users
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Player", "Member", "Leader"],
+        icon: <Users size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
       {
         id: "alliances",
         label: "Alliances",
         path: "/alliances",
-        icon: (
-          <Shield
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Leader"],
+        icon: <Shield size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
       {
         id: "players",
         label: "Players & Rankings",
         path: "/players",
-        icon: (
-          <BarChart3
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Player", "Member", "Leader"],
+        icon: <BarChart3 size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
     ],
   },
@@ -138,49 +117,29 @@ export const DEFAULT_SIDEBAR_SECTIONS: SidebarSection[] = [
         id: "games",
         label: "Games",
         path: "/games",
-        icon: (
-          <Gamepad2
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Organizer", "Admin"],
+        icon: <Gamepad2 size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
       {
         id: "venues",
         label: "Venues",
         path: "/venues",
-        icon: (
-          <MapPin
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Organizer", "Admin"],
+        icon: <MapPin size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
       {
         id: "referees",
         label: "Referees",
         path: "/referees",
-        icon: (
-          <UserCheck
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Organizer"],
+        icon: <UserCheck size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
       {
         id: "sponsors",
         label: "Sponsors & Prizes",
         path: "/sponsors",
-        icon: (
-          <Award
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Organizer", "Admin"],
+        icon: <Award size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
     ],
   },
@@ -192,29 +151,35 @@ export const DEFAULT_SIDEBAR_SECTIONS: SidebarSection[] = [
         id: "disputes",
         label: "Disputes",
         path: "/disputes",
-        icon: (
-          <Flag
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Leader", "Organizer"],
+        icon: <Flag size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
       {
         id: "moderation",
         label: "Moderation & Bans",
         path: "/moderation",
-        icon: (
-          <Ban
-            size={NAV_ICON_SIZE}
-            strokeWidth={NAV_ICON_STROKE}
-            aria-hidden="true"
-          />
-        ),
+        roles: ["Admin"],
+        icon: <Ban size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
       },
     ],
   },
 ];
+
+export function getSidebarSectionsByRole(
+  role?: UserRole,
+  sections: SidebarSection[] = DEFAULT_SIDEBAR_SECTIONS
+): SidebarSection[] {
+  if (!role) return sections;
+
+  return sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) => !item.roles || item.roles.includes(role)
+      ),
+    }))
+    .filter((section) => section.items.length > 0);
+}
 
 const SETTINGS_ITEM: SidebarNavItem = {
   id: "settings",
@@ -261,6 +226,7 @@ export function Sidebar({
           .join(" ")}
         aria-label="Primary Sidebar"
       >
+
         {/* Brand Header */}
         <div className="sidebar__brand">
           <a
@@ -271,8 +237,12 @@ export function Sidebar({
               handleItemClick(sections[0]?.items[0] ?? SETTINGS_ITEM);
             }}
           >
-            <div className="sidebar__logo" aria-hidden="true">
-              <Zap size={20} strokeWidth={2.2} />
+            <div className="sidebar__logo">
+              <img
+                src="/public/images/logo.png"
+                alt="Esports Arena"
+                className="sidebar__logo-img"
+              />
             </div>
             <div className="sidebar__brand-text">
               <span className="sidebar__brand-title">Esports Arena</span>
@@ -319,9 +289,8 @@ export function Sidebar({
         <div className="sidebar__footer">
           <button
             type="button"
-            className={`sidebar__item ${
-              activeItemId === SETTINGS_ITEM.id ? "sidebar__item--active" : ""
-            }`}
+            className={`sidebar__item ${activeItemId === SETTINGS_ITEM.id ? "sidebar__item--active" : ""
+              }`}
             onClick={() => handleItemClick(SETTINGS_ITEM)}
             aria-current={activeItemId === SETTINGS_ITEM.id ? "page" : undefined}
             title={collapsed ? SETTINGS_ITEM.label : undefined}
