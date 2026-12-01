@@ -1,11 +1,13 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  Bell,
   ChevronDown,
+  LogOut,
   Menu,
   Moon,
   Search,
+  Settings,
   Sun,
+  User,
 } from "lucide-react";
 
 export type ThemeMode = "light" | "dark";
@@ -19,8 +21,9 @@ export interface HeaderProps {
   onOpenMobileMenu?: () => void;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
-  onNotificationsClick?: () => void;
-  onAccountClick?: () => void;
+  onProfileClick?: () => void;
+  onSettingsClick?: () => void;
+  onSignOut?: () => void;
   accountLabel?: string;
   accountRole?: string;
   actions?: ReactNode;
@@ -42,14 +45,44 @@ export function Header({
   onOpenMobileMenu,
   theme = "light",
   onToggleTheme,
-  onNotificationsClick,
-  onAccountClick,
+  onProfileClick,
+  onSettingsClick,
+  onSignOut,
   accountLabel = "Account",
   accountRole,
   actions,
 }: HeaderProps) {
   const isDark = theme === "dark";
   const initials = getInitials(accountLabel);
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const accountRef = useRef<HTMLDivElement>(null);
+
+  // Close the dropdown on outside click or Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  const choose = (action?: () => void) => () => {
+    setMenuOpen(false);
+    action?.();
+  };
 
   return (
     <header className="header">
@@ -101,35 +134,82 @@ export function Header({
           )}
         </button>
 
-        <button
-          type="button"
-          className="header__icon-btn"
-          onClick={onNotificationsClick}
-          aria-label="Notifications"
-          title="Notifications"
-        >
-          <Bell size={18} strokeWidth={1.85} aria-hidden="true" />
-        </button>
+        <div className="header__account" ref={accountRef}>
+          <button
+            type="button"
+            className="header__profile-btn"
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-label={`Account menu for ${accountLabel}`}
+          >
+            <span className="header__avatar" aria-hidden="true">
+              {initials}
+            </span>
+            <span className="header__profile-info">
+              <span className="header__profile-label">{accountLabel}</span>
+              {accountRole ? (
+                <span className="header__profile-role">{accountRole}</span>
+              ) : null}
+            </span>
+            <span
+              className={`header__profile-chevron ${menuOpen ? "header__profile-chevron--open" : ""
+                }`}
+              aria-hidden="true"
+            >
+              <ChevronDown size={15} strokeWidth={2} />
+            </span>
+          </button>
 
-        <button
-          type="button"
-          className="header__profile-btn"
-          onClick={onAccountClick}
-          aria-label={accountLabel}
-        >
-          <span className="header__avatar" aria-hidden="true">
-            {initials}
-          </span>
-          <span className="header__profile-info">
-            <span className="header__profile-label">{accountLabel}</span>
-            {accountRole ? (
-              <span className="header__profile-role">{accountRole}</span>
-            ) : null}
-          </span>
-          <span className="header__profile-chevron" aria-hidden="true">
-            <ChevronDown size={15} strokeWidth={2} />
-          </span>
-        </button>
+          {menuOpen && (
+            <div className="header__menu" role="menu" aria-label="Account">
+              <div className="header__menu-head">
+                <span className="header__avatar" aria-hidden="true">
+                  {initials}
+                </span>
+                <span className="header__profile-info">
+                  <span className="header__profile-label">{accountLabel}</span>
+                  {accountRole ? (
+                    <span className="header__profile-role">{accountRole}</span>
+                  ) : null}
+                </span>
+              </div>
+
+              <div className="header__menu-group">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="header__menu-item"
+                  onClick={choose(onProfileClick)}
+                >
+                  <User size={17} strokeWidth={1.85} aria-hidden="true" />
+                  Profile
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="header__menu-item"
+                  onClick={choose(onSettingsClick)}
+                >
+                  <Settings size={17} strokeWidth={1.85} aria-hidden="true" />
+                  Settings
+                </button>
+              </div>
+
+              <div className="header__menu-group">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="header__menu-item header__menu-item--danger"
+                  onClick={choose(onSignOut)}
+                >
+                  <LogOut size={17} strokeWidth={1.85} aria-hidden="true" />
+                  Sign out
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Eye, EyeOff } from "lucide-react";
 
 interface PasswordFieldProps {
     id: string;
@@ -9,10 +10,12 @@ interface PasswordFieldProps {
     autoComplete?: string;
     error?: string;
     showStrength?: boolean;
-    rightLabelSlot?: React.ReactNode;
+    /** Hide the "use 8+ chars…" hint (useful when a checklist is shown elsewhere) */
+    hideStrengthHint?: boolean;
+    rightLabelSlot?: ReactNode;
 }
 
-function getPasswordStrength(password: string): {
+export function getPasswordStrength(password: string): {
     score: number;
     label: string;
     level: "weak" | "fair" | "good" | "strong";
@@ -38,8 +41,10 @@ export function PasswordField({
     autoComplete,
     error,
     showStrength = false,
+    hideStrengthHint = false,
     rightLabelSlot,
 }: PasswordFieldProps) {
+    const [visible, setVisible] = useState(false);
     const strength = getPasswordStrength(value);
 
     return (
@@ -51,15 +56,31 @@ export function PasswordField({
                 {rightLabelSlot}
             </div>
 
-            <input
-                id={id}
-                type="password"
-                className={`auth-input ${error ? "auth-input--error" : ""}`}
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
-                placeholder={placeholder}
-                autoComplete={autoComplete}
-            />
+            <div className="auth-input-wrap">
+                <input
+                    id={id}
+                    type={visible ? "text" : "password"}
+                    className={`auth-input auth-input--with-toggle ${error ? "auth-input--error" : ""}`}
+                    value={value}
+                    onChange={(e) => onChange(e.target.value)}
+                    placeholder={placeholder}
+                    autoComplete={autoComplete}
+                    aria-invalid={error ? true : undefined}
+                />
+                <button
+                    type="button"
+                    className="auth-input-toggle"
+                    onClick={() => setVisible((v) => !v)}
+                    aria-label={visible ? "Hide password" : "Show password"}
+                    aria-pressed={visible}
+                >
+                    {visible ? (
+                        <EyeOff size={17} strokeWidth={1.85} aria-hidden="true" />
+                    ) : (
+                        <Eye size={17} strokeWidth={1.85} aria-hidden="true" />
+                    )}
+                </button>
+            </div>
 
             {showStrength && value.length > 0 && (
                 <div className="auth-strength">
@@ -75,7 +96,8 @@ export function PasswordField({
                         ))}
                     </div>
                     <span className="auth-strength__text">
-                        Strength: {strength.label} (use 8+ chars, uppercase, number & symbol)
+                        Strength: <strong>{strength.label}</strong>
+                        {hideStrengthHint ? "" : " (use 8+ chars, uppercase, number & symbol)"}
                     </span>
                 </div>
             )}

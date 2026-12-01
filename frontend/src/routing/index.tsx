@@ -18,8 +18,17 @@ import LoginPage from "../pages/LoginPage";
 import SignUpPage from "../pages/SignupPage";
 import ChangePasswordPage from "../pages/ChangePassword";
 import ForgotPasswordPage from "../pages/ForgetPassword";
+import SettingsPage from "../pages/SettingsPage";
+import ProfilePage from "../pages/ProfilePage";
 
 const ALL_ROLES: UserRole[] = ["Player", "Member", "Leader", "Organizer", "Admin"];
+
+/** Pages that live in the header menu, not in the sidebar. */
+const ACCOUNT_PAGE_TITLES: Record<string, string> = {
+    "/profile": "My Profile",
+    "/settings": "Settings",
+    "/change-password": "Change Password",
+};
 
 function getRoleFromUrl(search: string): UserRole | null {
     if (!import.meta.env.DEV) return null;
@@ -42,9 +51,8 @@ function getStoredUser(): AuthUser | null {
 }
 
 function getActiveItemIdFromPath(pathname: string): string {
-    if (pathname === "/change-password" || pathname === "/settings") {
-        return "settings";
-    }
+    // Account pages are not sidebar items, so nothing is highlighted there.
+    if (pathname in ACCOUNT_PAGE_TITLES) return "";
     for (const section of DEFAULT_SIDEBAR_SECTIONS) {
         const match = section.items.find((item) => item.path === pathname);
         if (match) return match.id;
@@ -78,12 +86,23 @@ function ShellLayout() {
 
     const activeItemId = getActiveItemIdFromPath(location.pathname);
     const activeLabel =
+        ACCOUNT_PAGE_TITLES[location.pathname] ??
         DEFAULT_SIDEBAR_SECTIONS.flatMap((s) => s.items).find(
             (i) => i.id === activeItemId
-        )?.label ?? "Dashboard";
+        )?.label ??
+        "Dashboard";
 
     const handleSelectItem = (item: SidebarNavItem) => {
         navigate(item.path);
+    };
+
+    const handleSignOut = () => {
+        localStorage.removeItem("token");
+        localStorage.removeItem("user");
+        sessionStorage.removeItem("token");
+        sessionStorage.removeItem("user");
+        setCurrentUser(null);
+        navigate("/login", { replace: true });
     };
 
     return (
@@ -92,8 +111,11 @@ function ShellLayout() {
             userRole={currentUser?.role}
             activeItemId={activeItemId}
             onSelectItem={handleSelectItem}
+            onSignOut={handleSignOut}
             headerProps={{
                 accountLabel: currentUser?.username ?? "Account",
+                onProfileClick: () => navigate("/profile"),
+                onSettingsClick: () => navigate("/settings"),
             }}
         >
             <Outlet context={currentUser} />
@@ -111,8 +133,13 @@ export const router = createBrowserRouter([
         element: <LoginPage />,
     },
     {
-        path: "/forget-password",
+        // LoginPage links to "/forgot-password", so the route has to match it
+        path: "/forgot-password",
         element: <ForgotPasswordPage />,
+    },
+    {
+        path: "/forget-password",
+        element: <Navigate to="/forgot-password" replace />,
     },
     {
         path: "/signup",
@@ -127,8 +154,9 @@ export const router = createBrowserRouter([
                 children: [
                     { path: "/home", element: <Navigate to="/dashboard" replace /> },
                     { path: "/dashboard", element: <div className="app-content-slot">Dashboard</div> },
-                    { path: "/settings", element: <ChangePasswordPage embedded={true} /> },
-                    { path: "/change-password", element: <ChangePasswordPage embedded={true} /> },
+                    { path: "/profile", element: <ProfilePage /> },
+                    { path: "/settings", element: <SettingsPage /> },
+                    { path: "/change-password", element: <ChangePasswordPage embedded={false} /> },
                 ],
             },
 
@@ -193,6 +221,7 @@ export const router = createBrowserRouter([
                 element: <RoleGuard allowedRoles={["Admin"]} />,
                 children: [
                     { path: "/moderation", element: <div className="app-content-slot">Moderation & Bans</div> },
+                    { path: "/reports", element: <div className="app-content-slot">Reports</div> },
                 ],
             },
         ],

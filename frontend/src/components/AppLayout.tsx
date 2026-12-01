@@ -7,6 +7,7 @@ import {
   type SidebarSection,
   type UserRole,
 } from "./Sidebar";
+
 const THEME_STORAGE_KEY = "esports-arena-theme";
 
 function getInitialTheme(): ThemeMode {
@@ -14,6 +15,7 @@ function getInitialTheme(): ThemeMode {
   const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
   return stored === "dark" ? "dark" : "light";
 }
+
 export interface AppLayoutProps {
   children?: ReactNode;
   title?: string;
@@ -22,9 +24,10 @@ export interface AppLayoutProps {
   sections?: SidebarSection[];
   activeItemId?: string;
   onSelectItem?: (item: SidebarNavItem) => void;
+  onSignOut?: () => void;
   headerProps?: Omit<
     HeaderProps,
-    "title" | "subtitle" | "onOpenMobileMenu" | "theme" | "onToggleTheme"
+    "title" | "subtitle" | "onOpenMobileMenu" | "theme" | "onToggleTheme" | "onSignOut"
   >;
 }
 
@@ -36,6 +39,7 @@ export function AppLayout({
   sections,
   activeItemId,
   onSelectItem,
+  onSignOut,
   headerProps,
 }: AppLayoutProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -43,6 +47,7 @@ export function AppLayout({
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
 
   const visibleSections = sections ?? getSidebarSectionsByRole(userRole);
+
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
@@ -52,9 +57,7 @@ export function AppLayout({
     if (!mobileMenuOpen) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMobileMenuOpen(false);
-      }
+      if (event.key === "Escape") setMobileMenuOpen(false);
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -70,6 +73,7 @@ export function AppLayout({
         sections={visibleSections}
         activeItemId={activeItemId}
         onSelectItem={onSelectItem}
+        onSignOut={onSignOut}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
         mobileOpen={mobileMenuOpen}
@@ -85,6 +89,7 @@ export function AppLayout({
           onToggleTheme={() =>
             setTheme((prev) => (prev === "light" ? "dark" : "light"))
           }
+          onSignOut={onSignOut}
           accountRole={userRole}
           {...headerProps}
         />

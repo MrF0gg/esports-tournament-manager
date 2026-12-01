@@ -1,22 +1,23 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import {
   Award,
   Ban,
   BarChart3,
+  Clipboard,
   Flag,
   Gamepad2,
   LayoutDashboard,
+  LogOut,
   MapPin,
+  Minus,
   PanelLeftClose,
   PanelLeftOpen,
-  Settings,
   Shield,
   Swords,
   Trophy,
   UserCheck,
   Users,
   X,
-  Zap,
 } from "lucide-react";
 
 export type UserRole = "Player" | "Member" | "Leader" | "Organizer" | "Admin";
@@ -27,12 +28,6 @@ export interface SidebarNavItem {
   path: string;
   icon: ReactNode;
   roles?: UserRole[];
-}
-export interface SidebarNavItem {
-  id: string;
-  label: string;
-  path: string;
-  icon: ReactNode;
 }
 
 export interface SidebarSection {
@@ -45,6 +40,7 @@ export interface SidebarProps {
   sections?: SidebarSection[];
   activeItemId?: string;
   onSelectItem?: (item: SidebarNavItem) => void;
+  onSignOut?: () => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   mobileOpen?: boolean;
@@ -53,6 +49,16 @@ export interface SidebarProps {
 
 const NAV_ICON_SIZE = 18;
 const NAV_ICON_STROKE = 1.85;
+
+type IconComponent = ComponentType<{
+  size?: number;
+  strokeWidth?: number;
+  "aria-hidden"?: boolean | "true" | "false";
+}>;
+
+const navIcon = (Icon: IconComponent) => (
+  <Icon size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />
+);
 
 export const DEFAULT_SIDEBAR_SECTIONS: SidebarSection[] = [
   {
@@ -64,21 +70,21 @@ export const DEFAULT_SIDEBAR_SECTIONS: SidebarSection[] = [
         label: "Dashboard",
         path: "/dashboard",
         roles: ["Player", "Member", "Leader", "Organizer", "Admin"],
-        icon: <LayoutDashboard size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(LayoutDashboard),
       },
       {
         id: "tournaments",
         label: "Tournaments",
         path: "/tournaments",
         roles: ["Player", "Member", "Leader", "Organizer"],
-        icon: <Trophy size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(Trophy),
       },
       {
         id: "matches",
         label: "Matches",
         path: "/matches",
         roles: ["Player", "Member", "Leader", "Organizer"],
-        icon: <Swords size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(Swords),
       },
     ],
   },
@@ -91,21 +97,21 @@ export const DEFAULT_SIDEBAR_SECTIONS: SidebarSection[] = [
         label: "Teams",
         path: "/teams",
         roles: ["Player", "Member", "Leader"],
-        icon: <Users size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(Users),
       },
       {
         id: "alliances",
         label: "Alliances",
         path: "/alliances",
         roles: ["Leader"],
-        icon: <Shield size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(Shield),
       },
       {
         id: "players",
         label: "Players & Rankings",
         path: "/players",
         roles: ["Player", "Member", "Leader"],
-        icon: <BarChart3 size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(BarChart3),
       },
     ],
   },
@@ -118,28 +124,28 @@ export const DEFAULT_SIDEBAR_SECTIONS: SidebarSection[] = [
         label: "Games",
         path: "/games",
         roles: ["Organizer", "Admin"],
-        icon: <Gamepad2 size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(Gamepad2),
       },
       {
         id: "venues",
         label: "Venues",
         path: "/venues",
         roles: ["Organizer", "Admin"],
-        icon: <MapPin size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(MapPin),
       },
       {
         id: "referees",
         label: "Referees",
         path: "/referees",
         roles: ["Organizer"],
-        icon: <UserCheck size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(UserCheck),
       },
       {
         id: "sponsors",
         label: "Sponsors & Prizes",
         path: "/sponsors",
         roles: ["Organizer", "Admin"],
-        icon: <Award size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(Award),
       },
     ],
   },
@@ -152,14 +158,21 @@ export const DEFAULT_SIDEBAR_SECTIONS: SidebarSection[] = [
         label: "Disputes",
         path: "/disputes",
         roles: ["Leader", "Organizer"],
-        icon: <Flag size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(Flag),
       },
       {
         id: "moderation",
         label: "Moderation & Bans",
         path: "/moderation",
         roles: ["Admin"],
-        icon: <Ban size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden="true" />,
+        icon: navIcon(Ban),
+      },
+      {
+        id: "reports",
+        label: "Reports",
+        path: "/reports",
+        roles: ["Admin"],
+        icon: navIcon(Clipboard),
       },
     ],
   },
@@ -181,23 +194,11 @@ export function getSidebarSectionsByRole(
     .filter((section) => section.items.length > 0);
 }
 
-const SETTINGS_ITEM: SidebarNavItem = {
-  id: "settings",
-  label: "Settings",
-  path: "/settings",
-  icon: (
-    <Settings
-      size={NAV_ICON_SIZE}
-      strokeWidth={NAV_ICON_STROKE}
-      aria-hidden="true"
-    />
-  ),
-};
-
 export function Sidebar({
   sections = DEFAULT_SIDEBAR_SECTIONS,
   activeItemId = "dashboard",
   onSelectItem,
+  onSignOut,
   collapsed = false,
   onToggleCollapse,
   mobileOpen = false,
@@ -206,6 +207,11 @@ export function Sidebar({
   const handleItemClick = (item: SidebarNavItem) => {
     onSelectItem?.(item);
     onCloseMobile?.();
+  };
+
+  const handleSignOut = () => {
+    onCloseMobile?.();
+    onSignOut?.();
   };
 
   return (
@@ -226,7 +232,6 @@ export function Sidebar({
           .join(" ")}
         aria-label="Primary Sidebar"
       >
-
         {/* Brand Header */}
         <div className="sidebar__brand">
           <a
@@ -234,7 +239,8 @@ export function Sidebar({
             className="sidebar__brand-link"
             onClick={(e) => {
               e.preventDefault();
-              handleItemClick(sections[0]?.items[0] ?? SETTINGS_ITEM);
+              const first = sections[0]?.items[0];
+              if (first) handleItemClick(first);
             }}
           >
             <div className="sidebar__logo">
@@ -289,14 +295,12 @@ export function Sidebar({
         <div className="sidebar__footer">
           <button
             type="button"
-            className={`sidebar__item ${activeItemId === SETTINGS_ITEM.id ? "sidebar__item--active" : ""
-              }`}
-            onClick={() => handleItemClick(SETTINGS_ITEM)}
-            aria-current={activeItemId === SETTINGS_ITEM.id ? "page" : undefined}
-            title={collapsed ? SETTINGS_ITEM.label : undefined}
+            className="sidebar__item sidebar__item--danger"
+            onClick={handleSignOut}
+            title={collapsed ? "Sign out" : undefined}
           >
-            <span className="sidebar__item-icon">{SETTINGS_ITEM.icon}</span>
-            <span className="sidebar__item-label">{SETTINGS_ITEM.label}</span>
+            <span className="sidebar__item-icon">{navIcon(LogOut)}</span>
+            <span className="sidebar__item-label">Sign out</span>
           </button>
 
           <button
@@ -307,19 +311,7 @@ export function Sidebar({
             aria-expanded={!collapsed}
           >
             <span className="sidebar__item-icon">
-              {collapsed ? (
-                <PanelLeftOpen
-                  size={NAV_ICON_SIZE}
-                  strokeWidth={NAV_ICON_STROKE}
-                  aria-hidden="true"
-                />
-              ) : (
-                <PanelLeftClose
-                  size={NAV_ICON_SIZE}
-                  strokeWidth={NAV_ICON_STROKE}
-                  aria-hidden="true"
-                />
-              )}
+              {collapsed ? navIcon(PanelLeftOpen) : navIcon(PanelLeftClose)}
             </span>
             <span className="sidebar__collapse-text">Collapse sidebar</span>
           </button>

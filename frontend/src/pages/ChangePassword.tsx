@@ -1,5 +1,6 @@
-import { useState, FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
+import { Check, Circle, ShieldCheck } from "lucide-react";
 import { PasswordField } from "../components/PasswordField";
 import "../styles/auth.css";
 
@@ -12,6 +13,18 @@ interface FieldErrors {
     newPassword?: string;
     confirmPassword?: string;
 }
+
+const REQUIREMENTS: {
+    id: string;
+    label: string;
+    test: (next: string, current: string) => boolean;
+}[] = [
+        { id: "length", label: "At least 8 characters", test: (n) => n.length >= 8 },
+        { id: "case", label: "Uppercase and lowercase letters", test: (n) => /[A-Z]/.test(n) && /[a-z]/.test(n) },
+        { id: "number", label: "At least one number", test: (n) => /\d/.test(n) },
+        { id: "symbol", label: "At least one symbol", test: (n) => /[^A-Za-z0-9]/.test(n) },
+        { id: "different", label: "Different from current password", test: (n, c) => n.length > 0 && n !== c },
+    ];
 
 export default function ChangePasswordPage({
     embedded = true,
@@ -26,6 +39,8 @@ export default function ChangePasswordPage({
     const [serverError, setServerError] = useState<string | null>(null);
     const [successMessage, setSuccessMessage] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const passwordsMatch = confirmPassword.length > 0 && confirmPassword === newPassword;
 
     const validate = (): boolean => {
         const nextErrors: FieldErrors = {};
@@ -49,6 +64,14 @@ export default function ChangePasswordPage({
         return Object.keys(nextErrors).length === 0;
     };
 
+    const resetForm = () => {
+        setCurrentPassword("");
+        setNewPassword("");
+        setConfirmPassword("");
+        setErrors({});
+        setServerError(null);
+    };
+
     const handleSubmit = async (e: FormEvent) => {
         e.preventDefault();
         setServerError(null);
@@ -58,17 +81,15 @@ export default function ChangePasswordPage({
 
         setIsSubmitting(true);
         try {
-            const token = localStorage.getItem("token");
+            const token =
+                localStorage.getItem("token") ?? sessionStorage.getItem("token");
             const response = await fetch("/api/auth/change-password", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
                     ...(token ? { Authorization: `Bearer ${token}` } : {}),
                 },
-                body: JSON.stringify({
-                    currentPassword,
-                    newPassword,
-                }),
+                body: JSON.stringify({ currentPassword, newPassword }),
             });
 
             const data = await response.json();
@@ -76,11 +97,8 @@ export default function ChangePasswordPage({
                 throw new Error(data.message || "Failed to update password.");
             }
 
+            resetForm();
             setSuccessMessage("Your password has been updated.");
-            setCurrentPassword("");
-            setNewPassword("");
-            setConfirmPassword("");
-            setErrors({});
         } catch (err) {
             setServerError(
                 err instanceof Error ? err.message : "Something went wrong."
@@ -90,74 +108,134 @@ export default function ChangePasswordPage({
         }
     };
 
-    return (
-        <div className={`auth-page ${embedded ? "auth-page--embedded" : ""}`}>
-            <div className="auth-card">
-                <div className="auth-card__header">
-                    <div className="auth-card__logo">ET</div>
-                    <h1 className="auth-card__title">Change Password</h1>
-                    <p className="auth-card__subtitle">
-                        Update the password associated with your account
-                    </p>
-                </div>
+    const form = (
+        <form className="cp-layout" onSubmit={handleSubmit} noValidate>
+            <div className="cp-fields">
+                {serverError && (
+                    <div className="auth-alert auth-alert--error" role="alert">
+                        {serverError}
+                    </div>
+                )}
 
-                <form className="auth-form" onSubmit={handleSubmit} noValidate>
-                    {serverError && (
-                        <div className="auth-alert auth-alert--error" role="alert">
-                            {serverError}
-                        </div>
-                    )}
+                {successMessage && (
+                    <div className="auth-alert auth-alert--success" role="status">
+                        {successMessage}
+                    </div>
+                )}
 
-                    {successMessage && (
-                        <div className="auth-alert auth-alert--success" role="status">
-                            {successMessage}
-                        </div>
-                    )}
+                <PasswordField
+                    id="current-password"
+                    label="Current password"
+                    value={currentPassword}
+                    onChange={setCurrentPassword}
+                    autoComplete="current-password"
+                    error={errors.currentPassword}
+                />
 
-                    <PasswordField
-                        id="current-password"
-                        label="Current Password"
-                        value={currentPassword}
-                        onChange={setCurrentPassword}
-                        autoComplete="current-password"
-                        error={errors.currentPassword}
-                    />
+                <div className="cp-divider" />
 
-                    <PasswordField
-                        id="new-password"
-                        label="New Password"
-                        value={newPassword}
-                        onChange={setNewPassword}
-                        autoComplete="new-password"
-                        error={errors.newPassword}
-                        showStrength
-                    />
+                <PasswordField
+                    id="new-password"
+                    label="New password"
+                    value={newPassword}
+                    onChange={setNewPassword}
+                    autoComplete="new-password"
+                    error={errors.newPassword}
+                    showStrength
+                    hideStrengthHint
+                />
 
-                    <PasswordField
-                        id="confirm-new-password"
-                        label="Confirm New Password"
-                        value={confirmPassword}
-                        onChange={setConfirmPassword}
-                        autoComplete="new-password"
-                        error={errors.confirmPassword}
-                    />
+                <PasswordField
+                    id="confirm-new-password"
+                    label="Confirm new password"
+                    value={confirmPassword}
+                    onChange={setConfirmPassword}
+                    autoComplete="new-password"
+                    error={errors.confirmPassword}
+                />
 
-                    <button
-                        type="submit"
-                        className="auth-submit-btn"
-                        disabled={isSubmitting}
-                    >
-                        {isSubmitting ? "Updating Password..." : "Update Password"}
-                    </button>
-
+                <div className="cp-actions">
                     <button
                         type="button"
-                        className="auth-secondary-btn"
-                        onClick={() => navigate(-1)}
+                        className="auth-secondary-btn cp-actions__secondary"
+                        onClick={embedded ? resetForm : () => navigate(-1)}
                     >
-                        Cancel
+                        {embedded ? "Clear" : "Cancel"}
                     </button>
-                </form>
+                    <button
+                        type="submit"
+                        className="auth-submit-btn cp-actions__primary"
+                        disabled={isSubmitting}
+                    >
+                        {isSubmitting ? "Updating..." : "Update password"}
+                    </button>
+                </div>
+            </div>
+
+            <aside className="cp-requirements" aria-label="Password requirements">
+                <div className="cp-requirements__head">
+                    <ShieldCheck size={18} strokeWidth={1.85} aria-hidden="true" />
+                    <h4>Password requirements</h4>
+                </div>
+
+                <ul className="cp-requirements__list">
+                    {REQUIREMENTS.map((req) => {
+                        const met = req.test(newPassword, currentPassword);
+                        return (
+                            <li
+                                key={req.id}
+                                className={`cp-req ${met ? "cp-req--met" : ""}`}
+                            >
+                                <span className="cp-req__icon" aria-hidden="true">
+                                    {met ? (
+                                        <Check size={12} strokeWidth={3} />
+                                    ) : (
+                                        <Circle size={8} strokeWidth={3} />
+                                    )}
+                                </span>
+                                <span>
+                                    {req.label}
+                                    <span className="sr-only">{met ? " (met)" : " (not met)"}</span>
+                                </span>
+                            </li>
+                        );
+                    })}
+                    <li className={`cp-req ${passwordsMatch ? "cp-req--met" : ""}`}>
+                        <span className="cp-req__icon" aria-hidden="true">
+                            {passwordsMatch ? (
+                                <Check size={12} strokeWidth={3} />
+                            ) : (
+                                <Circle size={8} strokeWidth={3} />
+                            )}
+                        </span>
+                        <span>
+                            Both passwords match
+                            <span className="sr-only">{passwordsMatch ? " (met)" : " (not met)"}</span>
+                        </span>
+                    </li>
+                </ul>
+
+                <p className="cp-requirements__note">
+                    Tip: a passphrase of several unrelated words is easy to remember and hard to guess.
+                </p>
+            </aside>
+        </form>
+    );
+
+    if (embedded) {
+        return <div className="cp-embedded">{form}</div>;
+    }
+
+    return (
+        <div className="auth-page">
+            <div className="auth-card cp-card">
+                <div className="auth-card__header">
+                    <h1 className="auth-card__title">Change password</h1>
+                    <p className="auth-card__subtitle">
+                        Choose a strong password you don't use anywhere else.
+                    </p>
+                </div>
+                {form}
             </div>
         </div>
     );
