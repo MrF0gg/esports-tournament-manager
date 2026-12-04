@@ -120,7 +120,7 @@ function TeamLeaderSections({ team, run }: { team: string; run: Run }) {
       <h3>Short lineups (for example after a ban)</h3>
       <Get path="/leader/short-lineups">{(rows) => (
         <Table rows={rows} columns={[
-          { key: "match_name", title: "Match" }, { key: "players_needed", title: "Needed" }, { key: "players_assigned", title: "Assigned" },
+          { key: "matchName", title: "Match" }, { key: "playersNeeded", title: "Needed" }, { key: "playersAssigned", title: "Assigned" },
         ]} />
       )}</Get>
 

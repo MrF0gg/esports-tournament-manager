@@ -3,7 +3,7 @@ import { Router } from "express";
 import { many, one } from "../lib/db.js";
 import { handle } from "../lib/errors.js";
 import { list } from "../lib/list.js";
-import { date, int, optional, parse, str } from "../lib/validate.js";
+import { date, optional, parse, pathId, str } from "../lib/validate.js";
 
 export const matchRouter = Router();
 
@@ -42,7 +42,7 @@ matchRouter.get("/matches", handle((req, res) => {
 }));
 
 matchRouter.get("/matches/:id", handle(async (req) => {
-  const { id } = parse({ id: int() }, { id: req.params.id });
+  const id = pathId(req.params.id);
   const match = await one(`SELECT * FROM (${matchSelect}) AS m WHERE "id" = $1`, [id], "Match not found");
   // a lineup player belongs to the team they are in now; former players are listed with no team
   const players = await many(`

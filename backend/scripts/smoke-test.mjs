@@ -214,7 +214,8 @@ await bad("standings are final after prizes", "/organizer/standings", { tourname
 await ok("approve own team", "/organizer/registrations/decision", { tournamentId: tt.tournamentId, participant: team, approve: true }, orgMena);
 await ok("second team registers", "/leader/registrations", { tournamentId: tt.tournamentId }, await login(sides[1][3][1], "Passw0rd!1"));
 await ok("approve second team", "/organizer/registrations/decision", { tournamentId: tt.tournamentId, participant: team2, approve: true }, orgMena);
-await ok("generate bracket", "/organizer/brackets", { tournamentId: tt.tournamentId, start: "2999-01-01T10:00:00" }, orgMena);
+r = await req("POST", "/organizer/brackets", { tournamentId: tt.tournamentId, start: "2999-01-01T10:00:00" }, orgMena);
+check("generate bracket reports the matches created", r.status === 200 && r.body.matchesCreated === 1, JSON.stringify(r));
 await bad("bracket needs two participants", "/organizer/brackets", { tournamentId: at.tournamentId, start: "2999-01-01T20:00:00" }, orgMena);
 const short = await req("GET", "/leader/short-lineups", null, leadToken);
 check("leader sees short lineups", short.status === 200 && Array.isArray(short.body), JSON.stringify(short));

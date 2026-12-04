@@ -1,15 +1,16 @@
-// Team leader and alliance leader. Tokens say "player": the procedures check leadership.
+// Team leader and alliance leader. Tokens say "player": the procedures check leadership for changes,
+// and ledTeam / ledAlliance check it for reads.
 import { Router } from "express";
-import { pool } from "database";
 import { many } from "../lib/db.js";
 import { ApiError, handle } from "../lib/errors.js";
 import { list } from "../lib/list.js";
-import { procedureRoute } from "../lib/procedure.js";
-import { array, bool, int, parse, str } from "../lib/validate.js";
+import { callProcedure, procedureRoute } from "../lib/procedure.js";
+import { array, bool, int, pathId, str } from "../lib/validate.js";
 import { currentUser, requireAuth } from "../middleware/auth.js";
 import { matchSelect } from "./matches.js";
 
 export const leaderRouter = Router();
+const leader = requireAuth("player");
 const post = (path: string, procedure: string, schema: Parameters<typeof procedureRoute>[4]) =>
   procedureRoute(leaderRouter, path, "player", procedure, schema);
 
@@ -26,18 +27,12 @@ post("/leader/alliance-teams/remove", "sp_remove_from_alliance", { team: str(100
 post("/leader/alliance-matches/team", "sp_choose_alliance_team", { matchId: int(), team: str(100) });
 
 // upcoming matches where the leader's team lacks players (for example after a ban)
-leaderRouter.get("/leader/short-lineups", requireAuth("player"), handle(async (req) => {
-  const { rows } = await pool.query(
-    `SELECT leader_name, team_name, match_id, match_name, scheduled_time, players_needed, players_assigned::int
-       FROM vw_short_lineups WHERE leader_name = $1 ORDER BY scheduled_time`,
-    [currentUser(req).username]);
-  return rows;
-}));
+leaderRouter.get("/leader/short-lineups", leader, handle((req) => many(`
+  SELECT team_name AS "teamName", match_id AS "matchId", match_name AS "matchName", scheduled_time AS "scheduledTime",
+         players_needed AS "playersNeeded", players_assigned::int AS "playersAssigned"
+    FROM vw_short_lineups WHERE leader_name = $1 ORDER BY scheduled_time`, [currentUser(req).username])));
 
 // ---------- reads and withdrawal ----------
-// reads have no procedure behind them, so leadership is checked here
-const leader = requireAuth("player");
-
 /** The team the caller leads, or 403. */
 async function ledTeam(username: string): Promise<string> {
   const [row] = await many("SELECT team_name FROM leader WHERE username = $1", [username]);
@@ -74,8 +69,7 @@ leaderRouter.get("/leader/registrations", leader, handle(async (req) => many(`
   [await ledTeam(currentUser(req).username)])));
 
 leaderRouter.delete("/leader/registrations/:tournamentId", leader, handle(async (req) => {
-  const { tournamentId } = parse({ tournamentId: int() }, req.params);
-  await many("CALL sp_withdraw_registration($1, $2)", [currentUser(req).username, tournamentId]);
+  await callProcedure("sp_withdraw_registration", [currentUser(req).username, pathId(req.params.tournamentId)]);
 }));
 
 leaderRouter.get("/leader/disputes", leader, handle((req) => many(`

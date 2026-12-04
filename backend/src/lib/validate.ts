@@ -102,3 +102,10 @@ export function parse<S extends Shape>(schema: S, input: unknown): Parsed<S> {
   if (problems.length) throw new ApiError(400, problems.join("; "));
   return out as Parsed<S>;
 }
+
+/** A single path parameter checked by a rule (a whole number by default). */
+export function pathId(value: unknown): number;
+export function pathId<T>(value: unknown, rule: Rule<T>): T;
+export function pathId(value: unknown, rule: Rule<unknown> = int()) {
+  return parse({ id: rule }, { id: value }).id;
+}

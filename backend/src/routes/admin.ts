@@ -1,11 +1,11 @@
 // Admin: accounts, bans, and the global lists of games, venues, sponsors and referees
 import { Router } from "express";
-import { pool } from "database";
 import { accountEmail, assertUsernameFree, hashPassword } from "../lib/accounts.js";
-import { many, one } from "../lib/db.js";
+import { one } from "../lib/db.js";
 import { ApiError, handle } from "../lib/errors.js";
 import { list } from "../lib/list.js";
-import { dateTime, email, int, optional, parse, password, str, username, type Rule } from "../lib/validate.js";
+import { callProcedure } from "../lib/procedure.js";
+import { dateTime, email, int, optional, parse, password, pathId, str, username, type Rule } from "../lib/validate.js";
 import { currentUser, requireAuth } from "../middleware/auth.js";
 
 export const adminRouter = Router();
@@ -14,18 +14,17 @@ const admin = requireAuth("admin");
 adminRouter.post("/admin/admins", admin, handle(async (req) => {
   const b = parse({ username, email: accountEmail, password }, req.body);
   await assertUsernameFree(b.username);
-  await pool.query("CALL sp_create_admin($1, $2, $3, $4)",
-    [currentUser(req).username, b.username, b.email, await hashPassword(b.password)]);
-}));
-
-adminRouter.post("/admin/ban", admin, handle(async (req) => {
-  const b = parse({ username: str(50), start: dateTime, end: dateTime }, req.body);
-  if (b.end <= b.start) throw new ApiError(400, "end must be after start");
-  const r = await pool.query("CALL sp_ban_user($1, $2, $3, $4, NULL::int)", [currentUser(req).username, b.username, b.start, b.end]);
-  return { removedFromMatches: r.rows[0].p_removed };
+  await callProcedure("sp_create_admin", [currentUser(req).username, b.username, b.email, await hashPassword(b.password)]);
 }));
 
 // ---------- bans ----------
+adminRouter.post("/admin/ban", admin, handle(async (req) => {
+  const b = parse({ username: str(50), start: dateTime, end: dateTime }, req.body);
+  if (b.end <= b.start) throw new ApiError(400, "end must be after start");
+  const out = await callProcedure("sp_ban_user", [currentUser(req).username, b.username, b.start, b.end, null]);
+  return { removedFromMatches: out.p_removed };
+}));
+
 adminRouter.get("/admin/bans", admin, handle((req, res) => list(req, res, `
   SELECT username, start_date AS "startDate", end_date AS "endDate", admin_name AS "adminName",
          CASE WHEN end_date <= now() THEN 'past' WHEN start_date > now() THEN 'future' ELSE 'active' END AS "state"
@@ -34,7 +33,7 @@ adminRouter.get("/admin/bans", admin, handle((req, res) => list(req, res, `
 
 adminRouter.delete("/admin/bans/:username/:start", admin, handle(async (req) => {
   const p = parse({ username: str(50), start: dateTime }, req.params);
-  await many("CALL sp_lift_ban($1, $2, $3)", [currentUser(req).username, p.username, p.start]);
+  await callProcedure("sp_lift_ban", [currentUser(req).username, p.username, p.start]);
 }));
 
 // ---------- accounts (password hashes are never selected) ----------
@@ -74,7 +73,7 @@ const resources: Record<string, { table: string; key: string; keyRule: Rule<unkn
 
 for (const [name, { table, key, keyRule, columns }] of Object.entries(resources)) {
   const path = `/admin/${name}`;
-  const id = (value: string) => parse({ id: keyRule }, { id: value }).id;
+  const id = (value: string) => pathId(value, keyRule);
   const all = [...new Set([key, ...Object.keys(columns)])];
 
   adminRouter.get(path, admin, handle((req, res) =>

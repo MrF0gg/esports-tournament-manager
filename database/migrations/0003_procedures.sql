@@ -691,6 +691,7 @@ DECLARE
   v_a text; v_b text; v_ta text; v_tb text; v_venue int; v_ref int; v_match int;
   i int; g int; m int := 0; b int := 0;
 BEGIN
+  p_created := 0;  -- callers pass NULL for the INOUT argument
   SELECT * INTO t FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;

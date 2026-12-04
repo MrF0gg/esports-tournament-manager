@@ -3,7 +3,7 @@ import { Router } from "express";
 import { many, one } from "../lib/db.js";
 import { handle } from "../lib/errors.js";
 import { list } from "../lib/list.js";
-import { int, parse } from "../lib/validate.js";
+import { pathId } from "../lib/validate.js";
 import { matchSelect } from "./matches.js";
 
 export const tournamentRouter = Router();
@@ -32,7 +32,7 @@ tournamentRouter.get("/tournaments", handle((req, res) => list(req, res, tournam
 
 /** The tournament named by :id, or 404. */
 const find = (raw: string) =>
-  one(`SELECT * FROM (${tournamentSelect}) AS t WHERE "id" = $1`, [parse({ id: int() }, { id: raw }).id], "Tournament not found");
+  one(`SELECT * FROM (${tournamentSelect}) AS t WHERE "id" = $1`, [pathId(raw)], "Tournament not found");
 
 const prizes = (id: number) => many(`
   SELECT tp.placement, p.type, p.amount::float8 AS "amount", p.description, tp.status

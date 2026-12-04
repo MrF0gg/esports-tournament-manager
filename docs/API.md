@@ -55,7 +55,7 @@ Role `player`; leadership is checked by the server.
 | `POST /leader/transfer` | `player` | hands over leadership |
 | `GET /leader/matches` (list) | | match rows with `playersNeeded, lineup` |
 | `POST /leader/lineups` | `matchId, players[]` | |
-| `GET /leader/short-lineups` | | upcoming matches lacking players |
+| `GET /leader/short-lineups` | | `matchId, matchName, scheduledTime, playersNeeded, playersAssigned` for matches lacking players |
 | `GET /leader/registrations` | | team and alliance registrations with status |
 | `POST /leader/registrations` | `tournamentId` | team, or the alliance for alliance tournaments |
 | `DELETE /leader/registrations/:tournamentId` | | withdraws before the start, if no matches are scheduled |

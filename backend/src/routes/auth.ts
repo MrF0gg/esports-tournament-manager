@@ -2,6 +2,7 @@ import { Router } from "express";
 import { pool } from "database";
 import { accountEmail, assertUsernameFree, checkPassword, hashPassword, passwordStamp } from "../lib/accounts.js";
 import { transaction } from "../lib/db.js";
+import { callProcedure } from "../lib/procedure.js";
 import { ApiError, handle } from "../lib/errors.js";
 import { oneOf, optional, parse, password, secret, str, username } from "../lib/validate.js";
 import { accountState, bannedError, currentUser, requireAuth, signToken } from "../middleware/auth.js";
@@ -79,6 +80,6 @@ authRouter.post("/auth/change-password", requireAuth(), handle(async (req) => {
   }
   clearFailures(key);
   const hash = await hashPassword(b.newPassword);
-  await pool.query("CALL sp_change_password($1, $2)", [user.username, hash]);
+  await callProcedure("sp_change_password", [user.username, hash]);
   return { token: signToken(user, passwordStamp(hash)), ...user };
 }));

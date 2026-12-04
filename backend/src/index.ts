@@ -8,7 +8,6 @@ import { authRouter } from "./routes/auth.js";
 import { allianceRouter } from "./routes/alliances.js";
 import { leaderRouter } from "./routes/leader.js";
 import { organizerRouter } from "./routes/organizer.js";
-import { organizerReadRouter } from "./routes/organizerReads.js";
 import { playerRouter } from "./routes/player.js";
 import { profileRouter } from "./routes/profile.js";
 import { publicRouter } from "./routes/public.js";
@@ -22,7 +21,7 @@ app.disable("x-powered-by");
 app.use(requestLog);
 app.use(cors({ origin: config.corsOrigins, exposedHeaders: ["x-total-count"] }));
 app.use(express.json({ limit: "100kb" }));
-app.use(publicRouter, tournamentRouter, matchRouter, teamRouter, allianceRouter, authRouter, profileRouter, playerRouter, leaderRouter, organizerRouter, organizerReadRouter, adminRouter, reportsRouter);
+app.use(publicRouter, tournamentRouter, matchRouter, teamRouter, allianceRouter, authRouter, profileRouter, playerRouter, leaderRouter, organizerRouter, adminRouter, reportsRouter);
 app.use((_req, _res, next) => next(new ApiError(404, "Unknown route")));
 app.use(errorHandler);
 
