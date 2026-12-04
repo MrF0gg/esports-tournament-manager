@@ -91,14 +91,18 @@ check("banned player login -> 403", r.status === 403, JSON.stringify(r));
 r = await req("POST", "/admin/ban", { username: "org_mena", start: "2026-01-01", end: "2027-01-01" }, admin);
 check("banning a non-player -> 409", r.status === 409, JSON.stringify(r));
 
-// organizer: registration decision (needs a pending registration; the runner sets one up)
+// organizer: registration decision. The runner leaves a pending registration in started tournament 1;
+// the API rejects such registrations when it starts.
 const orgMena = await login("org_mena", "Password123!");
 const orgEuro = await login("org_euro", "Password123!");
+r = await req("GET", "/tournaments/1/participants");
+check("pending registration of a started tournament was rejected",
+  r.body.find((x) => x.name === "Cairo Phantoms")?.status === "rejected", JSON.stringify(r.body));
 r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, orgEuro);
 check("other organizer decides registration -> 403", r.status === 403, JSON.stringify(r));
 r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, orgMena);
-check("owner approves pending registration -> 200", r.status === 200, JSON.stringify(r));
-r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, orgMena);
+check("approving after the start -> 409", r.status === 409 && /started/.test(r.body.error), JSON.stringify(r));
+r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: false }, orgMena);
 check("deciding again (no longer pending) -> 409", r.status === 409, JSON.stringify(r));
 r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, userToken2);
 check("player deciding registration -> 401/403", [401, 403].includes(r.status));
@@ -132,6 +136,8 @@ const bad = async (name, path, body, token, status = 409) => {
 await ok("create team", "/player/teams", { team }, leadToken);
 await bad("leader cannot create a second team", "/player/teams", { team: team + " 2" }, leadToken);
 await ok("request to join", "/player/join-requests", { team }, mateToken);
+await bad("only one join request at a time", "/player/join-requests", { team: "Cairo Phantoms" }, mateToken);
+check("the first request stays", (await req("GET", "/player/team", null, mateToken)).body.team?.name === team);
 await bad("non-leader cannot decide", "/leader/join-requests/decision", { player: mate, approve: true }, mateToken);
 await ok("leader accepts", "/leader/join-requests/decision", { player: mate, approve: true }, leadToken);
 await ok("create alliance", "/leader/alliances", { alliance: `Alliance ${stamp}` }, leadToken);
@@ -166,6 +172,7 @@ const other = `other_${stamp}`, team2 = `Rivals ${stamp}`, alliance = `Alliance 
 const otherToken = await signIn(other);
 await ok("second team", "/player/teams", { team: team2 }, otherToken);
 await ok("request alliance", "/leader/alliance-requests", { alliance }, otherToken);
+await bad("only one alliance request at a time", "/leader/alliance-requests", { alliance: "Desert Coalition" }, otherToken);
 await bad("requester cannot approve itself", "/leader/alliance-requests/decision", { team: team2, approve: true }, otherToken);
 await ok("alliance leader approves", "/leader/alliance-requests/decision", { team: team2, approve: true }, leadToken);
 await bad("leading team cannot leave", "/leader/alliance-teams/remove", { team }, leadToken);
@@ -192,11 +199,17 @@ for (const [i, side] of sides.entries()) {
   side.push([captain, ...mates]);
 }
 const rl = await ok("rocket league tournament", "/organizer/tournaments", { ...base, name: "RL", games: ["Rocket League"] }, orgMena);
+const waiting = await login("Ahmed_Nasr", "Password123!");
 for (const [i, [, token]] of sides.entries()) {
   await ok("register side " + i, "/leader/registrations", { tournamentId: rl.tournamentId }, token);
+  // a third team asks while a place is still free
+  if (i === 0) await ok("third team registers", "/leader/registrations", { tournamentId: rl.tournamentId }, waiting);
   await ok("approve side " + i, "/organizer/registrations/decision",
     { tournamentId: rl.tournamentId, participant: i === 0 ? team : team2, approve: true }, orgMena);
 }
+r = await req("GET", `/tournaments/${rl.tournamentId}/participants`);
+check("the draw rejects the registration still waiting",
+  r.body.length === 3 && r.body.filter((x) => x.status === "rejected").length === 1, JSON.stringify(r.body));
 const drawn = (await req("GET", `/matches?tournamentId=${rl.tournamentId}`)).body;
 check("filling the last place draws the match", drawn.length === 1 && drawn[0].round === 1 && drawn[0].scheduledTime.startsWith("2999-01-01") &&
   drawn[0].venueName && drawn[0].refereeName, JSON.stringify(drawn));
@@ -404,6 +417,7 @@ await status("member has no join requests", "GET", "/leader/join-requests", mate
 body = await status("leader registrations", "GET", "/leader/registrations", leadToken, 200);
 check("team and alliance registrations", body.some((x) => x.type === "team" && x.tournamentId === tt.tournamentId) &&
   body.some((x) => x.type === "alliance" && x.tournamentId === at.tournamentId), JSON.stringify(body).slice(0, 300));
+check("registrations say whether matches are drawn", body.find((x) => x.tournamentId === tt.tournamentId)?.drawn === true, JSON.stringify(body).slice(0, 300));
 const later = { ...base, name: "Later " + stamp, startDate: "2998-06-01", endDate: "2998-06-03", games: ["Valorant"] };
 const nt = (await req("POST", "/organizer/tournaments", later, orgMena)).body;
 await status("register idle team", "POST", "/leader/registrations", idleToken, 200, { tournamentId: nt.tournamentId });

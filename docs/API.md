@@ -41,7 +41,7 @@ Base address: `http://localhost:4000`. Bodies and responses are JSON.
 | `GET /player/matches` (list) | | match rows with `inLineup` |
 | `GET /player/stats` | | `points, rankName, matchesPlayed, matchesWon, winRatePct` |
 | `POST /player/teams` | `team` | creates a team led by the caller |
-| `POST /player/join-requests` | `team` | |
+| `POST /player/join-requests` | `team` | one pending request at a time (409 until it is cancelled or decided) |
 | `POST /player/team/leave` | | also cancels a pending request |
 
 ## Team leader and alliance leader
@@ -56,13 +56,13 @@ Role `player`; leadership is checked by the server.
 | `GET /leader/matches` (list) | | match rows with `playersNeeded, lineup` |
 | `POST /leader/lineups` | `matchId, players[]` | |
 | `GET /leader/short-lineups` | | `matchId, matchName, scheduledTime, playersNeeded, playersAssigned` for matches lacking players |
-| `GET /leader/registrations` | | team and alliance registrations with status |
+| `GET /leader/registrations` | | team and alliance registrations with status and `drawn` (matches exist, so no withdrawal) |
 | `POST /leader/registrations` | `tournamentId` | team, or the alliance for alliance tournaments |
 | `DELETE /leader/registrations/:tournamentId` | | withdraws before the start, if no matches are scheduled |
 | `GET /leader/disputes` | | own disputes and outcomes |
 | `POST /leader/disputes` | `matchId, description` | |
 | `POST /leader/alliances` | `alliance` | creates an alliance |
-| `POST /leader/alliance-requests` | `alliance` | asks to join |
+| `POST /leader/alliance-requests` | `alliance` | asks to join; one pending request at a time |
 | `POST /leader/alliance-teams/remove` | `team` | leave, cancel a request, or remove a team |
 | `GET /leader/alliance-requests` | | teams waiting (alliance leader) |
 | `POST /leader/alliance-requests/decision` | `team, approve` | alliance leader |
@@ -90,6 +90,10 @@ Role `player`; leadership is checked by the server.
 recording the last result of a round draws the next. Round 1 is on the start date and the final on the end date, from
 12:00 UTC. A free venue and referee are filled in, and the organizer can change them. Upholding a dispute redraws later
 rounds if none of their matches has a result. Dates cannot change once matches exist.
+
+**Registrations close by themselves.** When round 1 is drawn, registrations still pending are rejected. Once the start
+date arrives, pending registrations are rejected too (the API checks at start-up and every hour), and approving one
+returns 409.
 
 ## Admin
 | Method and path | Body | Returns / effect |

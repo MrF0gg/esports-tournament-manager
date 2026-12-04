@@ -41,12 +41,18 @@ export interface Field {
 }
 
 /** Empty fields are left out. Numbers become numbers and local times are sent as UTC. */
-export function Form({ title, fields, submit, onSubmit, children }: {
+export function Form({ title, fields, submit, onSubmit, derive, children }: {
   title?: string; fields: Field[]; submit: string;
-  onSubmit: (values: Record<string, any>) => void; children?: ReactNode;
+  onSubmit: (values: Record<string, any>) => void;
+  /** fills other fields from the one just changed; the user can still overwrite them */
+  derive?: (values: Record<string, any>, changed: string) => Record<string, any>;
+  children?: ReactNode;
 }) {
   const [values, setValues] = useState<Record<string, any>>({});
-  const set = (name: string, value: any) => setValues((v) => ({ ...v, [name]: value }));
+  const set = (name: string, value: any) => setValues((v) => {
+    const next = { ...v, [name]: value };
+    return derive ? { ...next, ...derive(next, name) } : next;
+  });
 
   const send = (e: React.FormEvent) => {
     e.preventDefault();

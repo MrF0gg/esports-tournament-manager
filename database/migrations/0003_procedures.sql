@@ -8,7 +8,7 @@
 --            sp_transfer_alliance_lead
 --   Matches: sp_set_lineup, sp_calculate_standings,
 --            sp_choose_alliance_team,
---            sp_build_round, sp_start_if_full, sp_advance_bracket
+--            sp_build_round, sp_start_if_full, sp_advance_bracket, sp_close_registrations
 --   Simple : sp_change_password, sp_create_admin, sp_request_join_team,
 --            sp_decide_join_request, sp_decide_registration, sp_file_dispute
 --   Complex: sp_create_team, sp_create_alliance, sp_register_tournament,
@@ -38,8 +38,13 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM team WHERE team_name = p_team) THEN
     RAISE EXCEPTION 'Team % does not exist', p_team;
   END IF;
+  -- one request at a time: the player cancels it before asking another team
+  IF EXISTS (SELECT 1 FROM member WHERE username = p_player AND status = 'pending') THEN
+    RAISE EXCEPTION 'You already asked to join %; cancel that request first',
+      (SELECT team_name FROM member WHERE username = p_player);
+  END IF;
   UPDATE member SET team_name = p_team, status = 'pending'
-   WHERE username = p_player AND status IS DISTINCT FROM 'accepted';
+   WHERE username = p_player AND status IS NULL;
   IF NOT FOUND THEN
     RAISE EXCEPTION '% cannot request a team (not a member, or already in a team)', p_player;
   END IF;
@@ -70,6 +75,9 @@ DECLARE
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer) THEN
     RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+  END IF;
+  IF p_approve AND EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND start_date <= current_date) THEN
+    RAISE EXCEPTION 'The tournament has started; registrations are closed';
   END IF;
   IF EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = p_tournament) THEN
     UPDATE alliances_in_tournament SET status = v_status
@@ -576,9 +584,15 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM alliance WHERE alliance_name = p_alliance) THEN
     RAISE EXCEPTION 'Alliance % does not exist', p_alliance;
   END IF;
+  -- one request at a time: the team cancels it before asking another alliance
+  IF EXISTS (SELECT 1 FROM leader l JOIN team t USING (team_name)
+              WHERE l.username = p_leader AND t.alliance_status = 'pending') THEN
+    RAISE EXCEPTION 'Your team already asked to join %; cancel that request first',
+      (SELECT t.alliance_name FROM leader l JOIN team t USING (team_name) WHERE l.username = p_leader);
+  END IF;
   UPDATE team t SET alliance_name = p_alliance, alliance_status = 'pending'
     FROM leader l
-   WHERE l.username = p_leader AND t.team_name = l.team_name AND t.alliance_status IS DISTINCT FROM 'accepted';
+   WHERE l.username = p_leader AND t.team_name = l.team_name AND t.alliance_status IS NULL;
   IF NOT FOUND THEN
     RAISE EXCEPTION '% must lead a team that is not already in an alliance', p_leader;
   END IF;
@@ -877,10 +891,28 @@ BEGIN
   IF v_approved > v_places THEN
     RAISE EXCEPTION 'The tournament is full (% places)', v_places;
   END IF;
-  -- draw round 1 once
+  -- draw round 1 once; registrations still waiting can no longer get a place
   IF v_approved = v_places AND NOT EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament) THEN
     CALL sp_build_round(p_tournament);
+    UPDATE teams_in_tournament SET status = 'rejected' WHERE tournament_id = p_tournament AND status = 'pending';
+    UPDATE alliances_in_tournament SET status = 'rejected' WHERE tournament_id = p_tournament AND status = 'pending';
   END IF;
+END $$;
+--> statement-breakpoint
+
+-- Rejects registrations still waiting when their tournament has started. The API runs it at start-up
+-- and every hour; it returns how many it rejected.
+CREATE OR REPLACE PROCEDURE sp_close_registrations(INOUT p_rejected int DEFAULT NULL)
+LANGUAGE plpgsql AS $$
+DECLARE v_alliances int;
+BEGIN
+  UPDATE teams_in_tournament x SET status = 'rejected' FROM tournament t
+   WHERE t.tournament_id = x.tournament_id AND x.status = 'pending' AND t.start_date <= current_date;
+  GET DIAGNOSTICS p_rejected = ROW_COUNT;
+  UPDATE alliances_in_tournament x SET status = 'rejected' FROM tournament t
+   WHERE t.tournament_id = x.tournament_id AND x.status = 'pending' AND t.start_date <= current_date;
+  GET DIAGNOSTICS v_alliances = ROW_COUNT;
+  p_rejected := p_rejected + v_alliances;
 END $$;
 --> statement-breakpoint
 

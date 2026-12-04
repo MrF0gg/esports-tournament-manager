@@ -9,6 +9,15 @@ const numbers = (v: Record<string, any>, ...keys: string[]) =>
   ({ ...v, ...Object.fromEntries(keys.filter((k) => v[k]).map((k) => [k, Number(v[k])])) });
 
 // ---------- organizer ----------
+/** One day per round: changing the start date or the stages sets the end date (it can still be edited). */
+function endFromStages(v: Record<string, any>, changed: string) {
+  const stages = Number(v.stages);
+  if ((changed !== "startDate" && changed !== "stages") || !v.startDate || !Number.isInteger(stages) || stages < 1) return {};
+  const end = new Date(`${v.startDate}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + stages - 1);
+  return { endDate: end.toISOString().slice(0, 10) };
+}
+
 function CreateTournament({ run }: { run: Run }) {
   const send = (v: Record<string, any>) => {
     const prizes = [1, 2, 3].filter((i) => v[`type${i}`]).map((i) => ({
@@ -28,10 +37,10 @@ function CreateTournament({ run }: { run: Run }) {
     <Get path="/sponsors?_end=500">{(sponsors) => (
       <Get path="/ranks">{(ranks) => (
         <Get path="/organizer/tournaments?status=upcoming&_end=200">{(mine) => (
-          <Form submit="Create tournament" onSubmit={send} fields={[
+          <Form submit="Create tournament" onSubmit={send} derive={endFromStages} fields={[
             { name: "name", label: "Name" },
             { name: "startDate", label: "Starts", type: "date" },
-            { name: "endDate", label: "Ends", type: "date" },
+            { name: "endDate", label: "Ends (filled in: one day per round)", type: "date" },
             { name: "stages", label: "Stages (3 = 8 places)", type: "number" },
             { name: "country", label: "Country" },
             { name: "minimumRank", label: "Minimum rank", options: named(ranks) },

@@ -2,6 +2,7 @@ import { config } from "./config.js"; // first: loads .env before the database c
 import express from "express";
 import cors from "cors";
 import { ApiError, errorHandler } from "./lib/errors.js";
+import { callProcedure } from "./lib/procedure.js";
 import { requestLog } from "./middleware/log.js";
 import { adminRouter } from "./routes/admin.js";
 import { authRouter } from "./routes/auth.js";
@@ -26,3 +27,15 @@ app.use((_req, _res, next) => next(new ApiError(404, "Unknown route")));
 app.use(errorHandler);
 
 app.listen(config.port, () => console.log(`API listening on http://localhost:${config.port}`));
+
+// registrations still waiting when their tournament starts are rejected: now, then every hour
+async function closeRegistrations() {
+  try {
+    const { p_rejected } = await callProcedure("sp_close_registrations", [null]);
+    if (p_rejected > 0) console.log(`Rejected ${p_rejected} registration(s) for tournaments that have started`);
+  } catch (e) {
+    console.error("Could not close registrations:", e);
+  }
+}
+void closeRegistrations();
+setInterval(closeRegistrations, 60 * 60 * 1000).unref();
