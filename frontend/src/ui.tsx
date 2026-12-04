@@ -1,7 +1,7 @@
 // Small shared pieces for the test pages
 import { useEffect, useState, type ReactNode } from "react";
 import { useList } from "@refinedev/core";
-import { api } from "./api";
+import { call } from "./actions";
 
 export const link = (path: string, text: ReactNode) => <a href={`#/${path}`}>{text}</a>;
 export const teamLink = (name: string) => link(`teams/${encodeURIComponent(name)}`, name);
@@ -108,7 +108,7 @@ export function Get({ path, children }: { path: string; children: (data: any) =>
   useEffect(() => {
     let current = true;
     setState({ path });
-    api("GET", path)
+    call("GET", path)
       .then((data) => current && setState({ path, data }))
       .catch((e) => current && setState({ path, error: e.message }));
     return () => { current = false; };

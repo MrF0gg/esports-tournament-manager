@@ -23,6 +23,8 @@ Rank is stored and follows Points through a trigger. Design rules are enforced i
 All stored procedures are in `database/migrations/0003_procedures.sql`; reports (views) are in `0005_report_views.sql`.
 
 ## API conventions
+Every route is listed in `docs/API.md`.
+
 - Errors are `{ "error": "message" }`: 400 invalid input, 401 not logged in, 403 not allowed, 404 not found, 409 conflicts with a rule or existing data, 429 too many wrong passwords.
 - All dates and times are UTC. A time sent without an offset is read as UTC.
 - Lists accept `_start`, `_end`, `_sort`, `_order`, `field=value` and `field_like=text`; the total is in the `x-total-count` header (100 rows by default, 500 at most).

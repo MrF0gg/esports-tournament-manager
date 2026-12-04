@@ -6,6 +6,8 @@ import { AuthPage, ChangePassword } from "./Auth";
 import { Profile } from "./Profile";
 import { API_URL, type Session } from "./api";
 import * as pages from "./pages";
+import { Leader, MyTeam } from "./playerPages";
+import { Admin, Organizer, Reports } from "./staffPages";
 import { link } from "./ui";
 
 // pages live in the URL after "#", for example #/teams/Nile%20Vipers
@@ -53,6 +55,12 @@ function App() {
       case "players": return arg ? <pages.Player key={arg} name={arg} /> : <pages.Leaderboards />;
       case "leaderboards": return <pages.Leaderboards />;
       case "lookups": return <pages.Lookups />;
+      // the logged-in pages; the server checks the role again on every request
+      case "my-team": return <MyTeam />;
+      case "leader": return <Leader />;
+      case "organizer": return <Organizer />;
+      case "admin": return <Admin />;
+      case "reports": return <Reports />;
       case "account": return <Account session={session} setSession={setSession} />;
       default: return <p>Page not found.</p>;
     }
@@ -67,6 +75,9 @@ function App() {
         {link("alliances", "Alliances")}
         {link("leaderboards", "Leaderboards")}
         {link("lookups", "Lookups")}
+        {session?.role === "player" && <>{link("my-team", "My team")}{link("leader", "Leader")}</>}
+        {session?.role === "organizer" && link("organizer", "Organizer")}
+        {session?.role === "admin" && <>{link("admin", "Admin")}{link("reports", "Reports")}</>}
         <span style={{ marginLeft: "auto" }}>{link("account", session ? `Account (${session.username})` : "Log in / Sign up")}</span>
       </nav>
       {content()}
