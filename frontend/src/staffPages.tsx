@@ -241,7 +241,10 @@ function ManageTournament({ id, run }: { id: number; run: Run }) {
               <>
                 <Form submit="Change" fields={[
                   { name: "venueId", label: "venue", options: named(venues) },
-                  { name: "refereeId", label: "referee", options: named(referees.filter((r: any) => r.game === m.game)) },
+                  { name: "refereeId", label: "referee", options: referees
+                    .filter((r: any) => r.game === m.game)
+                    .sort((a: any, b: any) => b.certificationLevel - a.certificationLevel)
+                    .map((r: any) => ({ value: r.id, label: `${r.name} (level ${r.certificationLevel})` })) },
                 ]} onSubmit={(v) => run("PUT", `/organizer/matches/${m.id}`, numbers(v, "venueId", "refereeId"))} />
               </>
             ) },
