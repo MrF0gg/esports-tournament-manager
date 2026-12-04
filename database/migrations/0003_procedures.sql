@@ -12,6 +12,8 @@
 --   Complex: sp_create_team, sp_create_alliance, sp_register_tournament,
 --            sp_create_tournament, sp_record_match_result, sp_resolve_dispute,
 --            sp_ban_user, sp_distribute_prizes
+--   Changes: sp_withdraw_registration, sp_update_tournament, sp_cancel_tournament,
+--            sp_update_match, sp_delete_match, sp_lift_ban
 -- =====================================================================
 
 -- the older version only handled teams and named its parameter p_team
@@ -868,4 +870,203 @@ BEGIN
    WHERE pm.match_id IN (p_match, v_other)
      AND pm.username IN (SELECT username FROM member WHERE team_name IN (v_old, p_team)
                          UNION ALL SELECT username FROM leader WHERE team_name IN (v_old, p_team));
+END $$;
+--> statement-breakpoint
+
+-- Leader withdraws a registration of their team (or of the alliance they lead) before the tournament starts
+CREATE OR REPLACE PROCEDURE sp_withdraw_registration(p_leader varchar, p_tournament int)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_team varchar;
+  v_alliance varchar;
+  v_start date;
+  v_status varchar;
+BEGIN
+  SELECT team_name INTO v_team FROM leader WHERE username = p_leader;
+  IF v_team IS NULL THEN
+    RAISE EXCEPTION '% is not a team leader', p_leader;
+  END IF;
+  SELECT start_date INTO v_start FROM tournament WHERE tournament_id = p_tournament FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Tournament % does not exist', p_tournament;
+  END IF;
+  IF v_start <= current_date THEN
+    RAISE EXCEPTION 'The tournament has already started';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = p_tournament) THEN
+    SELECT alliance_name INTO v_alliance FROM alliance WHERE leading_team = v_team;
+    IF v_alliance IS NULL THEN
+      RAISE EXCEPTION 'Only an alliance leader can withdraw from an alliance tournament';
+    END IF;
+    SELECT status INTO v_status FROM alliances_in_tournament
+     WHERE tournament_id = p_tournament AND alliance_name = v_alliance;
+    IF EXISTS (SELECT 1 FROM "match" m JOIN teams_in_match tm USING (match_id)
+                 JOIN team t ON t.team_name IN (tm.team1, tm.team2)
+                WHERE m.tournament_id = p_tournament AND t.alliance_name = v_alliance) THEN
+      RAISE EXCEPTION 'Matches are already scheduled for this alliance';
+    END IF;
+  ELSE
+    SELECT status INTO v_status FROM teams_in_tournament
+     WHERE tournament_id = p_tournament AND team_name = v_team;
+    IF EXISTS (SELECT 1 FROM "match" m JOIN teams_in_match tm USING (match_id)
+                WHERE m.tournament_id = p_tournament AND v_team IN (tm.team1, tm.team2)) THEN
+      RAISE EXCEPTION 'Matches are already scheduled for this team';
+    END IF;
+  END IF;
+
+  IF v_status IS NULL OR v_status = 'rejected' THEN
+    RAISE EXCEPTION 'There is no registration to withdraw';
+  END IF;
+  IF v_alliance IS NULL THEN
+    DELETE FROM teams_in_tournament WHERE tournament_id = p_tournament AND team_name = v_team;
+  ELSE
+    DELETE FROM alliances_in_tournament WHERE tournament_id = p_tournament AND alliance_name = v_alliance;
+  END IF;
+END $$;
+--> statement-breakpoint
+
+-- Organizer edits a tournament that has not started; NULL keeps the current value
+CREATE OR REPLACE PROCEDURE sp_update_tournament(
+  p_organizer varchar, p_tournament int, p_name varchar, p_start date, p_end date,
+  p_country varchar, p_min_rank int, p_sponsor int)
+LANGUAGE plpgsql AS $$
+DECLARE
+  t tournament%ROWTYPE;
+  v_start date;
+  v_end date;
+BEGIN
+  SELECT * INTO t FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+  END IF;
+  IF t.start_date <= current_date THEN
+    RAISE EXCEPTION 'The tournament has already started';
+  END IF;
+  v_start := coalesce(p_start, t.start_date);
+  v_end := coalesce(p_end, t.end_date);
+  IF v_start <= current_date OR v_end < v_start THEN
+    RAISE EXCEPTION 'The tournament must start after today and end on or after its start';
+  END IF;
+  IF p_country IS NOT NULL AND p_country <> t.country
+     AND EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament) THEN
+    RAISE EXCEPTION 'The country cannot change once matches are scheduled';
+  END IF;
+  IF EXISTS (SELECT 1 FROM tournament_prerequisites r JOIN tournament s ON s.tournament_id = r.sub_tournament
+              WHERE r.main_tournament = p_tournament AND s.end_date >= v_start)
+     OR EXISTS (SELECT 1 FROM tournament_prerequisites r JOIN tournament m ON m.tournament_id = r.main_tournament
+              WHERE r.sub_tournament = p_tournament AND m.start_date <= v_end) THEN
+    RAISE EXCEPTION 'A qualifying tournament must end before its main tournament starts';
+  END IF;
+  IF p_min_rank > t.minimum_rank AND EXISTS (
+       SELECT 1 FROM teams_in_tournament x JOIN team te USING (team_name)
+        WHERE x.tournament_id = p_tournament AND x.status <> 'rejected' AND te.rank < p_min_rank
+       UNION ALL
+       SELECT 1 FROM alliances_in_tournament x JOIN alliance al USING (alliance_name)
+        WHERE x.tournament_id = p_tournament AND x.status <> 'rejected' AND al.rank < p_min_rank) THEN
+    RAISE EXCEPTION 'A registered participant is below this minimum rank';
+  END IF;
+
+  UPDATE tournament
+     SET tournament_name = coalesce(p_name, tournament_name), start_date = v_start, end_date = v_end,
+         country = coalesce(p_country, country), minimum_rank = coalesce(p_min_rank, minimum_rank),
+         sponsor_id = coalesce(p_sponsor, sponsor_id)
+   WHERE tournament_id = p_tournament;
+END $$;
+--> statement-breakpoint
+
+-- Organizer cancels a tournament with no results; registrations, matches and prizes go with it
+CREATE OR REPLACE PROCEDURE sp_cancel_tournament(p_organizer varchar, p_tournament int)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_prizes int[];
+BEGIN
+  PERFORM 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" m JOIN teams_in_match tm USING (match_id)
+              WHERE m.tournament_id = p_tournament AND tm.winner IS NOT NULL)
+     OR EXISTS (SELECT 1 FROM prizes_in_tournament WHERE tournament_id = p_tournament AND status = 'distributed') THEN
+    RAISE EXCEPTION 'A tournament with results cannot be cancelled';
+  END IF;
+  IF EXISTS (SELECT 1 FROM tournament_prerequisites WHERE main_tournament = p_tournament) THEN
+    RAISE EXCEPTION 'Cancel the tournaments that qualify into this one first';
+  END IF;
+  SELECT array_agg(prize_id) INTO v_prizes FROM prizes_in_tournament WHERE tournament_id = p_tournament;
+  DELETE FROM tournament WHERE tournament_id = p_tournament;
+  DELETE FROM prize WHERE prize_id = ANY (v_prizes);
+END $$;
+--> statement-breakpoint
+
+-- Organizer moves an unplayed match or changes its referee; the match rules are re-checked by triggers
+CREATE OR REPLACE PROCEDURE sp_update_match(p_organizer varchar, p_match int, p_time timestamp, p_venue int, p_referee int)
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM 1 FROM "match" m JOIN tournament t USING (tournament_id)
+   WHERE m.match_id = p_match AND t.organizer_name = p_organizer FOR UPDATE OF m;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% does not organize match %', p_organizer, p_match;
+  END IF;
+  IF EXISTS (SELECT 1 FROM teams_in_match WHERE match_id = p_match AND winner IS NOT NULL) THEN
+    RAISE EXCEPTION 'A match with a result cannot be changed';
+  END IF;
+  UPDATE "match"
+     SET scheduled_time = coalesce(p_time, scheduled_time), venue_id = coalesce(p_venue, venue_id),
+         referee_id = coalesce(p_referee, referee_id)
+   WHERE match_id = p_match;
+  -- players banned at the new time leave the lineup
+  DELETE FROM players_in_match pm
+   USING "match" m, banned_users b
+   WHERE pm.match_id = p_match AND m.match_id = p_match AND b.username = pm.username
+     AND m.scheduled_time BETWEEN b.start_date AND b.end_date;
+END $$;
+--> statement-breakpoint
+
+-- Organizer removes an unplayed match of the latest round, so earlier rounds of a bracket stay intact
+CREATE OR REPLACE PROCEDURE sp_delete_match(p_organizer varchar, p_match int)
+LANGUAGE plpgsql AS $$
+DECLARE
+  m "match"%ROWTYPE;
+BEGIN
+  SELECT x.* INTO m FROM "match" x JOIN tournament t USING (tournament_id)
+   WHERE x.match_id = p_match AND t.organizer_name = p_organizer FOR UPDATE OF x;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% does not organize match %', p_organizer, p_match;
+  END IF;
+  IF EXISTS (SELECT 1 FROM teams_in_match WHERE match_id = p_match AND winner IS NOT NULL) THEN
+    RAISE EXCEPTION 'A match with a result cannot be removed';
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" WHERE tournament_id = m.tournament_id AND round > m.round) THEN
+    RAISE EXCEPTION 'Only matches of the latest round can be removed';
+  END IF;
+  DELETE FROM "match" WHERE match_id = p_match;
+END $$;
+--> statement-breakpoint
+
+-- Admin lifts a ban: a running ban ends now, a future one is removed
+CREATE OR REPLACE PROCEDURE sp_lift_ban(p_admin varchar, p_username varchar, p_start timestamp)
+LANGUAGE plpgsql AS $$
+DECLARE
+  b banned_users%ROWTYPE;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM admin WHERE username = p_admin) THEN
+    RAISE EXCEPTION '% is not an administrator', p_admin;
+  END IF;
+  -- the application works with milliseconds
+  SELECT * INTO b FROM banned_users
+   WHERE username = p_username AND date_trunc('milliseconds', start_date) = p_start FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'The ban does not exist';
+  END IF;
+  IF b.end_date <= localtimestamp THEN
+    RAISE EXCEPTION 'This ban has already ended';
+  END IF;
+  IF b.start_date >= localtimestamp THEN
+    DELETE FROM banned_users WHERE username = p_username AND start_date = b.start_date;
+  ELSE
+    UPDATE banned_users SET end_date = localtimestamp WHERE username = p_username AND start_date = b.start_date;
+  END IF;
+  UPDATE users SET banned = EXISTS (SELECT 1 FROM banned_users x WHERE x.username = p_username
+    AND x.start_date <= localtimestamp AND x.end_date > localtimestamp) WHERE username = p_username;
 END $$;

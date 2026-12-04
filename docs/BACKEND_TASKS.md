@@ -66,27 +66,25 @@ No login needed. Contact emails, passwords and ban details are never returned. L
 | [x] | `POST /player/teams` | `sp_create_team` |
 | [x] | `POST /player/join-requests` | `sp_request_join_team` |
 | [x] | `POST /player/team/leave` | `sp_leave_team` (also withdraws a pending request) |
-| [ ] | `GET /player/stats` | `rpt_d2_player_performance`, own row (no row until a match is finished) |
-| [ ] | `GET /player/matches` | Own schedule and results |
-| [ ] | `GET /player/team` | Own team, or pending request |
-
-The design report says members "accept captain invites". There is **no invitation** in the database, only join requests (see section 10).
+| [x] | `GET /player/stats` | `rpt_d2_player_performance`, own row (no row until a match is finished) |
+| [x] | `GET /player/matches` | Own schedule and results |
+| [x] | `GET /player/team` | Own team, or pending request |
 
 ## 5. Team leader
 
 | | Method and path | Procedure / source |
 |---|---|---|
-| [ ] | `GET /leader/join-requests` | Pending members of own team |
+| [x] | `GET /leader/join-requests` | Pending members of own team |
 | [x] | `POST /leader/join-requests/decision` | `sp_decide_join_request` |
 | [x] | `POST /leader/members/remove` | `sp_remove_member` |
 | [x] | `POST /leader/transfer` | `sp_transfer_leadership` (the old token's user stays "player") |
 | [x] | `POST /leader/registrations` | `sp_register_tournament` |
-| [ ] | `GET /leader/registrations` | Own registrations and their status |
-| [ ] | `DELETE /leader/registrations/:tournamentId` | Withdraw a pending registration (**no procedure yet**) |
+| [x] | `GET /leader/registrations` | Own registrations and their status |
+| [x] | `DELETE /leader/registrations/:tournamentId` | Withdraw a pending registration (`sp_withdraw_registration`) |
 | [x] | `POST /leader/lineups` | `sp_set_lineup` |
 | [x] | `GET /leader/short-lineups` | `vw_short_lineups` (ban replacement alert) |
 | [x] | `POST /leader/disputes` | `sp_file_dispute` |
-| [ ] | `GET /leader/disputes` | Own disputes and outcomes |
+| [x] | `GET /leader/disputes` | Own disputes and outcomes |
 | [x] | `POST /leader/alliances` | `sp_create_alliance` |
 | [x] | `POST /leader/alliance-requests` | `sp_request_join_alliance` |
 | [x] | `POST /leader/alliance-teams/remove` | `sp_remove_from_alliance` (leave, or cancel a request) |
@@ -95,11 +93,11 @@ The design report says members "accept captain invites". There is **no invitatio
 
 | | Method and path | Procedure / source |
 |---|---|---|
-| [ ] | `GET /leader/alliance-requests` | Teams waiting to join |
+| [x] | `GET /leader/alliance-requests` | Teams waiting to join |
 | [x] | `POST /leader/alliance-requests/decision` | `sp_decide_alliance_request` |
 | [x] | `POST /leader/alliance-teams/remove` | Same route as in section 5 |
 | [x] | `POST /leader/registrations` | Registers the alliance for alliance tournaments |
-| [ ] | `GET /leader/alliance-matches` | Upcoming alliance matches and which team plays each |
+| [x] | `GET /leader/alliance-matches` | Upcoming alliance matches and which team plays each |
 | [x] | `POST /leader/alliance-matches/team` | `sp_choose_alliance_team` |
 
 ## 7. Organizer
@@ -107,19 +105,19 @@ The design report says members "accept captain invites". There is **no invitatio
 | | Method and path | Procedure / source |
 |---|---|---|
 | [x] | `POST /organizer/tournaments` | `sp_create_tournament` |
-| [ ] | `GET /organizer/tournaments` | Own tournaments with their state |
-| [ ] | `PUT /organizer/tournaments/:id` | Edit name, dates, venue country, minimum rank, sponsor |
-| [ ] | `DELETE /organizer/tournaments/:id` | Cancel before any match is played |
-| [ ] | `GET /organizer/registrations` | Pending registrations for own tournaments |
+| [x] | `GET /organizer/tournaments` | Own tournaments with their state |
+| [x] | `PUT /organizer/tournaments/:id` | Edit name, dates, venue country, minimum rank, sponsor |
+| [x] | `DELETE /organizer/tournaments/:id` | Cancel before any match is played |
+| [x] | `GET /organizer/registrations` | Pending registrations for own tournaments |
 | [x] | `POST /organizer/registrations/decision` | `sp_decide_registration` |
 | [x] | `POST /organizer/brackets` | `sp_generate_bracket`, one call per round |
 | [x] | `POST /organizer/matches` | `sp_schedule_match` (do not mix with generated brackets) |
-| [ ] | `PUT /organizer/matches/:id` | Change time, venue or referee |
-| [ ] | `DELETE /organizer/matches/:id` | Remove an unplayed match |
-| [ ] | `GET /organizer/available-referees?game&time` | Free referees with certification level |
-| [ ] | `GET /organizer/available-venues?country&time` | Free venues |
+| [x] | `PUT /organizer/matches/:id` | Change time, venue or referee |
+| [x] | `DELETE /organizer/matches/:id` | Remove an unplayed match |
+| [x] | `GET /organizer/available-referees?game&time` | Free referees with certification level |
+| [x] | `GET /organizer/available-venues?country&time` | Free venues |
 | [x] | `POST /organizer/match-results` | `sp_record_match_result` |
-| [ ] | `GET /organizer/disputes` | Disputes on own tournaments |
+| [x] | `GET /organizer/disputes` | Disputes on own tournaments |
 | [x] | `POST /organizer/disputes/decision` | `sp_resolve_dispute` |
 | [x] | `POST /organizer/standings` | `sp_calculate_standings` |
 | [x] | `POST /organizer/distribute-prizes` | `sp_distribute_prizes` |
@@ -135,12 +133,12 @@ Sponsor assignment happens at tournament creation; referee assignment at match c
 | [x] | `PUT /admin/users/:username` | Email, password |
 | [x] | `DELETE /admin/users/:username` | Refused when the account has history |
 | [x] | `POST /admin/ban` | `sp_ban_user` (players only) |
-| [ ] | `GET /admin/bans` | Current and past bans |
-| [ ] | `DELETE /admin/bans/:username/:start` | Lift or shorten a ban, and refresh the `banned` flag |
+| [x] | `GET /admin/bans` | Current and past bans |
+| [x] | `DELETE /admin/bans/:username/:start` | Lift or shorten a ban, and refresh the `banned` flag |
 | [x] | `GET/POST/PUT/DELETE /admin/games` | |
 | [x] | `GET/POST/PUT/DELETE /admin/venues` | |
 | [x] | `GET/POST/PUT/DELETE /admin/sponsors` | |
-| [ ] | `GET/POST/PUT/DELETE /admin/referees` | **Nothing can create referees today**, and all data entry must go through the app |
+| [x] | `GET/POST/PUT/DELETE /admin/referees` | Admins manage referees |
 
 ## 9. Reports (Admin)
 
@@ -149,29 +147,20 @@ Sponsor assignment happens at tournament creation; referee assignment at match c
 | [x] | `GET /reports` | Should also return a readable title and type (simple / complex) |
 | [x] | `GET /reports/m1-…` to `m8-…` | 8 simple (managerial) |
 | [x] | `GET /reports/d1-…` to `d3-…` | 3 complex (detailed) |
-| [ ] | Optional filters on `d1`–`d3` | Tournament, team, organizer, sorting |
+| [x] | Optional filters on `d1`–`d3` | Tournament, team, organizer, sorting |
 
-## 10. Decisions needed before building
+## 10. Decisions (settled)
 
-1. **Invitations:** the report says leaders invite players. Add invitations (database change), or keep join requests only?
-2. **Tournament roster:** the report says leaders choose a roster per tournament; the database only has a lineup per match. Is that enough?
-3. **Referees:** managed by admins (assumed above) or by organizers?
-4. **Disbanding:** can a team or alliance be deleted?
-5. **Reports:** admin only, or may organizers see reports about their own tournaments?
-6. **Organizer sign-up:** open to anyone (current), or approved by an admin?
+1. **Invitations:** join requests only.
+2. **Tournament roster:** the per-match lineup is enough.
+3. **Referees:** managed by admins.
+4. **Disbanding:** teams and alliances cannot be deleted.
+5. **Reports:** admins only.
+6. **Organizer sign-up:** open.
 
 ## 11. Testing and delivery
 
 - [x] `backend/scripts/smoke-test.mjs` covers auth and procedure routes (it changes data; reseed afterwards)
-- [ ] Add checks for every new route, including wrong-role and wrong-owner cases
-- [ ] Document request and response bodies (OpenAPI or a README table)
+- [x] Add checks for every new route, including wrong-role and wrong-owner cases
+- [x] Document request and response bodies (`docs/API.md`)
 - [x] Update `.env.example` and the README
-
-## Suggested order
-
-1. Section 1 (done)
-2. `GET /me` and the lookup lists (done)
-3. Tournament, match, team and alliance reading (done)
-4. The "pending items" lists for leaders and organizers
-5. Referee management, ban management, editing and cancelling
-6. Report titles and filters, documentation, tests

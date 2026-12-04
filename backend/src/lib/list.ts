@@ -32,10 +32,13 @@ export async function list(req: Request, res: Response, source: string, columns:
     if (like !== undefined) where.push(`"${column}"::text ILIKE $${args.push(`%${like.replace(/[\\%_]/g, "\\$&")}%`)}`);
   }
 
-  const sorts = (text("_sort") ?? defaultSort).split(",");
-  const orders = (text("_order") ?? "asc").split(",");
+  // "-column" in the default sort means descending
+  const defaults = defaultSort.split(",").map((c) => ({ column: c.replace(/^-/, ""), order: c.startsWith("-") ? "desc" : "asc" }));
+  const requested = text("_sort")?.split(",");
+  const sorts = requested ?? defaults.map((d) => d.column);
+  const orders = text("_order")?.split(",") ?? (requested ? [] : defaults.map((d) => d.order));
   const orderBy = sorts.map((name, i) => {
-    const column = name === "id" && !columns.includes("id") ? defaultSort : name;
+    const column = name === "id" && !columns.includes("id") ? defaults[0].column : name;
     if (!columns.includes(column)) throw new ApiError(400, `Cannot sort by ${name}`);
     return `"${column}" ${orders[i]?.toLowerCase() === "desc" ? "DESC" : "ASC"}`;
   });

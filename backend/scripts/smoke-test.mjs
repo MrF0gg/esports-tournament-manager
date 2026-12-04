@@ -362,5 +362,144 @@ check("admins are not players -> 404", (await get("/players/admin")).status === 
 check("unknown team -> 404", (await get("/teams/nobody")).status === 404);
 check("unknown alliance -> 404", (await get("/alliances/nobody/history")).status === 404);
 
+// ---------- player ----------
+const status = async (name, method, path, token, expected, body) => {
+  const x = await req(method, path, body, token);
+  check(name, x.status === expected, JSON.stringify(x).slice(0, 300));
+  return x.body;
+};
+const enc = encodeURIComponent;
+let body = await status("member sees own team", "GET", "/player/team", mateToken, 200);
+check("own team is accepted", body.team?.name === team && body.team.status === "accepted" && body.team.leader === lead, JSON.stringify(body));
+body = await status("player without a team", "GET", "/player/team", guestToken, 200);
+check("team is null", body.team === null, JSON.stringify(body));
+body = await status("own matches", "GET", "/player/matches", leadToken, 200);
+check("own matches include the lineup flag", body.some((m) => m.id === match.matchId && m.inLineup), JSON.stringify(body).slice(0, 200));
+body = await status("stats of a seeded player", "GET", "/player/stats", await login("Ahmed_Nasr", "Password123!"), 200);
+check("stats have matches", body.matchesPlayed > 0 && body.rankName, JSON.stringify(body));
+body = await status("stats before any finished match", "GET", "/player/stats", guestToken, 200);
+check("zero stats", body.matchesPlayed === 0 && body.winRatePct === 0, JSON.stringify(body));
+await status("admin is not a player", "GET", "/player/team", admin, 403);
+
+// ---------- team leader ----------
+const rookie = `rookie_${stamp}`, rookieToken = await signIn(rookie);
+await req("POST", "/player/join-requests", { team: "Idle " + stamp }, rookieToken);
+body = await status("leader sees join requests", "GET", "/leader/join-requests", idleToken, 200);
+check("request listed", body.length === 1 && body[0].username === rookie, JSON.stringify(body));
+check("other leader does not see it", (await req("GET", "/leader/join-requests", null, leadToken)).body.every((x) => x.username !== rookie));
+await status("member has no join requests", "GET", "/leader/join-requests", mateToken, 403);
+body = await status("leader registrations", "GET", "/leader/registrations", leadToken, 200);
+check("team and alliance registrations", body.some((x) => x.type === "team" && x.tournamentId === tt.tournamentId) &&
+  body.some((x) => x.type === "alliance" && x.tournamentId === at.tournamentId), JSON.stringify(body).slice(0, 300));
+const later = { ...base, name: "Later " + stamp, startDate: "2998-06-01", endDate: "2998-06-03", games: ["Valorant"] };
+const nt = (await req("POST", "/organizer/tournaments", later, orgMena)).body;
+await status("register idle team", "POST", "/leader/registrations", idleToken, 200, { tournamentId: nt.tournamentId });
+await status("withdraw registration", "DELETE", `/leader/registrations/${nt.tournamentId}`, idleToken, 200);
+await status("withdraw twice", "DELETE", `/leader/registrations/${nt.tournamentId}`, idleToken, 409);
+await status("withdraw after matches are scheduled", "DELETE", `/leader/registrations/${tt.tournamentId}`, leadToken, 409);
+await status("withdraw from a started tournament", "DELETE", "/leader/registrations/1", loser, 409);
+await status("withdraw from unknown tournament", "DELETE", "/leader/registrations/999999", idleToken, 404);
+await status("member cannot withdraw", "DELETE", `/leader/registrations/${nt.tournamentId}`, mateToken, 403);
+body = await status("leader disputes", "GET", "/leader/disputes", loser, 200);
+check("dispute with outcome", body.some((d) => d.matchId === 29 && d.status === "upheld"), JSON.stringify(body));
+body = await status("leader matches", "GET", "/leader/matches", leadToken, 200);
+check("lineup and size", body.some((m) => m.id === match.matchId && m.playersNeeded === 3 && m.lineup.length === 3), JSON.stringify(body).slice(0, 300));
+
+// ---------- alliance leader ----------
+await status("team asks to join the alliance", "POST", "/leader/alliance-requests", idleToken, 200, { alliance });
+body = await status("alliance requests", "GET", "/leader/alliance-requests", leadToken, 200);
+check("waiting team listed", body.some((t) => t.name === "Idle " + stamp), JSON.stringify(body));
+await status("not an alliance leader", "GET", "/leader/alliance-requests", idleToken, 403);
+await req("POST", "/leader/alliance-requests/decision", { team: "Idle " + stamp, approve: true }, leadToken);
+const nile = await login("Ahmed_Nasr", "Password123!");
+await status("second alliance registers", "POST", "/leader/registrations", nile, 200, { tournamentId: at.tournamentId });
+await status("approve second alliance", "POST", "/organizer/registrations/decision", orgMena, 200,
+  { tournamentId: at.tournamentId, participant: "Nile Federation", approve: true });
+await status("alliance bracket", "POST", "/organizer/brackets", orgMena, 200, { tournamentId: at.tournamentId, start: "2999-01-01T20:00:00" });
+body = await status("alliance matches", "GET", "/leader/alliance-matches", leadToken, 200);
+check("our team and alternatives", body.length === 3 && body.every((m) => m.ourTeam && Array.isArray(m.otherTeams)), JSON.stringify(body).slice(0, 300));
+const swap = body.find((m) => m.otherTeams.length);
+await status("swap the playing team", "POST", "/leader/alliance-matches/team", leadToken, 200, { matchId: swap.id, team: swap.otherTeams[0] });
+check("swap is visible", (await req("GET", "/leader/alliance-matches", null, leadToken)).body.find((m) => m.id === swap.id).ourTeam === swap.otherTeams[0]);
+
+// ---------- organizer ----------
+body = await status("organizer tournaments", "GET", "/organizer/tournaments?_end=100", orgMena, 200);
+check("only own, with counts", body.every((t) => t.organizerName === "org_mena") &&
+  body.find((t) => t.id === tt.tournamentId)?.matchesWithoutResult > 0, JSON.stringify(body).slice(0, 300));
+await req("POST", "/leader/registrations", { tournamentId: nt.tournamentId }, idleToken);
+body = await status("pending registrations", "GET", "/organizer/registrations", orgMena, 200);
+check("new registration listed", body.some((x) => x.tournamentId === nt.tournamentId && x.participant === "Idle " + stamp), JSON.stringify(body).slice(0, 300));
+check("other organizer does not see it", (await req("GET", "/organizer/registrations", null, orgEuro)).body.every((x) => x.tournamentId !== nt.tournamentId));
+body = await status("organizer disputes", "GET", "/organizer/disputes?status=upheld", orgMena, 200);
+check("resolved dispute listed", body.some((d) => d.matchId === 29), JSON.stringify(body).slice(0, 300));
+await status("player cannot read organizer data", "GET", "/organizer/disputes", leadToken, 403);
+
+const refs = async (time) => (await req("GET", `/organizer/available-referees?game=${enc("Rocket League")}&time=${time}`, null, orgMena)).body;
+check("busy referee is left out", !(await refs("2999-01-02T12:30:00")).some((x) => x.id === 6));
+check("free referee is offered", (await refs("2999-01-02T14:00:00")).some((x) => x.id === 6 && x.certificationLevel));
+body = await status("available venues", "GET", "/organizer/available-venues?country=Egypt&time=2999-01-02T12:00:00", orgMena, 200);
+check("online venue always offered", body.some((v) => v.id === 6) && body.every((v) => ["Egypt", "Online"].includes(v.country)), JSON.stringify(body).slice(0, 300));
+await status("missing query -> 400", "GET", "/organizer/available-venues", orgMena, 400);
+
+await status("edit own tournament", "PUT", `/organizer/tournaments/${nt.tournamentId}`, orgMena, 200, { name: "Renamed " + stamp, endDate: "2998-06-04" });
+check("edit applied", (await req("GET", `/tournaments/${nt.tournamentId}`)).body.endDate === "2998-06-04");
+await status("edit someone else's", "PUT", `/organizer/tournaments/${nt.tournamentId}`, orgEuro, 403, { name: "x" });
+await status("edit a started tournament", "PUT", "/organizer/tournaments/1", orgMena, 409, { name: "x" });
+await status("edit nothing", "PUT", `/organizer/tournaments/${nt.tournamentId}`, orgMena, 400, {});
+await status("end before start", "PUT", `/organizer/tournaments/${nt.tournamentId}`, orgMena, 409, { endDate: "2998-05-01" });
+await status("cancel someone else's", "DELETE", `/organizer/tournaments/${nt.tournamentId}`, orgEuro, 403);
+await status("cancel tournament with registrations", "DELETE", `/organizer/tournaments/${nt.tournamentId}`, orgMena, 200);
+await status("cancelled tournament is gone", "GET", `/tournaments/${nt.tournamentId}`, null, 404);
+await status("cancel a finished tournament", "DELETE", "/organizer/tournaments/1", orgMena, 409);
+await status("cancel a main tournament with qualifiers", "DELETE", `/organizer/tournaments/${tt.tournamentId}`, orgMena, 409);
+
+const atMatches = (await req("GET", `/matches?tournamentId=${at.tournamentId}`)).body;
+await status("move onto a booked slot", "PUT", `/organizer/matches/${atMatches[1].id}`, orgMena, 409,
+  { time: atMatches[0].scheduledTime, venueId: atMatches[0].venueId, refereeId: atMatches[0].refereeId });
+await status("move own match", "PUT", `/organizer/matches/${match.matchId}`, orgMena, 200, { time: "2999-01-02T15:00:00Z" });
+check("new time saved", (await req("GET", `/matches/${match.matchId}`)).body.scheduledTime === "2999-01-02T15:00:00.000Z");
+await status("move outside the tournament", "PUT", `/organizer/matches/${match.matchId}`, orgMena, 409, { time: "2999-02-01T15:00:00Z" });
+await status("move someone else's match", "PUT", `/organizer/matches/${match.matchId}`, orgEuro, 403, { time: "2999-01-02T16:00:00Z" });
+await status("change a finished match", "PUT", "/organizer/matches/1", orgMena, 409, { venueId: 6 });
+await status("remove a finished match", "DELETE", "/organizer/matches/1", orgMena, 409);
+await status("remove an unplayed match", "DELETE", `/organizer/matches/${match.matchId}`, orgMena, 200);
+await status("removed match is gone", "GET", `/matches/${match.matchId}`, null, 404);
+
+// ---------- admin: referees and bans ----------
+body = await status("add referee", "POST", "/admin/referees", admin, 201,
+  { referee_name: "Ref " + stamp, email: `ref${stamp}@x.com`, certification_level: 3, game: "Valorant" });
+await status("edit referee", "PATCH", `/admin/referees/${body.id}`, admin, 200, { certification_level: 5 });
+await status("bad certification level", "PATCH", `/admin/referees/${body.id}`, admin, 400, { certification_level: 9 });
+await status("remove referee", "DELETE", `/admin/referees/${body.id}`, admin, 200);
+await status("referee with matches is kept", "DELETE", "/admin/referees/1", admin, 409);
+await status("organizer cannot manage referees", "GET", "/admin/referees", orgMena, 403);
+body = await status("ban list", "GET", `/admin/bans?username=${gone}`, admin, 200);
+check("active ban listed", body.length === 1 && body[0].state === "active" && body[0].adminName === "admin", JSON.stringify(body));
+const banPath = `/admin/bans/${gone}/${enc(body[0].startDate)}`;
+await status("player cannot lift bans", "DELETE", banPath, leadToken, 403);
+await status("lift ban", "DELETE", banPath, admin, 200);
+await status("lifted player logs in", "POST", "/auth/login", null, 200, { username: gone, password: "Passw0rd!1" });
+await status("lift twice", "DELETE", banPath, admin, 409);
+await status("unknown ban", "DELETE", `/admin/bans/${gone}/2001-01-01T00:00:00Z`, admin, 404);
+await status("admin twin in other case", "POST", "/admin/admins", admin, 409,
+  { username: "ADMIN", email: `twin${stamp}@x.com`, password: "AdminPass!3" });
+
+// ---------- reports ----------
+body = await status("report list", "GET", "/reports", admin, 200);
+check("8 simple and 3 complex with titles", body.filter((x) => x.type === "simple").length === 8 &&
+  body.filter((x) => x.type === "complex").length === 3 && body.every((x) => x.title), JSON.stringify(body).slice(0, 300));
+for (const x of body) await status("report " + x.name, "GET", "/reports/" + x.name, admin, 200);
+body = (await req("GET", "/reports/d2-player-performance", null, admin)).body;
+check("d2 keeps most wins first", body.every((x, i) => !i || Number(body[i - 1].matches_won) >= Number(x.matches_won)));
+body = await status("d1 filter", "GET", `/reports/d1-team-standings?team_name=${enc("Nile Vipers")}`, admin, 200);
+check("only that team", body.length > 0 && body.every((x) => x.team_name === "Nile Vipers"));
+await status("report bad sort", "GET", "/reports/d3-tournament-overview?_sort=password", admin, 400);
+await status("organizer cannot read reports", "GET", "/reports", orgMena, 403);
+
+// withdrawing and cancelling once matches exist
+await status("alliance cannot withdraw after matches", "DELETE", `/leader/registrations/${at.tournamentId}`, leadToken, 409);
+await status("cancel a tournament with unplayed matches", "DELETE", `/organizer/tournaments/${at.tournamentId}`, orgMena, 200);
+check("its matches are gone", (await req("GET", `/matches?tournamentId=${at.tournamentId}`)).body.length === 0);
+
 console.log(failed ? `\n${failed} FAILED` : "\nAll checks passed");
 process.exit(failed ? 1 : 0);

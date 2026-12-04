@@ -8,7 +8,7 @@ import { matchSelect } from "./matches.js";
 
 export const tournamentRouter = Router();
 
-const tournaments = `
+export const tournamentSelect = `
   SELECT t.tournament_id AS "id", t.tournament_id AS "tournamentId", t.tournament_name AS "tournamentName",
          t.start_date AS "startDate", t.end_date AS "endDate", t.number_of_stages AS "numberOfStages", t.country,
          CASE WHEN t.start_date > current_date THEN 'upcoming'
@@ -26,13 +26,13 @@ const tournaments = `
     JOIN organizer o ON o.username = t.organizer_name
     LEFT JOIN team_tournament tt ON tt.tournament_id = t.tournament_id`;
 
-tournamentRouter.get("/tournaments", handle((req, res) => list(req, res, tournaments,
+tournamentRouter.get("/tournaments", handle((req, res) => list(req, res, tournamentSelect,
   ["tournamentId", "tournamentName", "startDate", "endDate", "status", "country", "type", "games",
     "sponsorName", "organizerName", "minimumRank"])));
 
 /** The tournament named by :id, or 404. */
 const find = (raw: string) =>
-  one(`SELECT * FROM (${tournaments}) AS t WHERE "id" = $1`, [parse({ id: int() }, { id: raw }).id], "Tournament not found");
+  one(`SELECT * FROM (${tournamentSelect}) AS t WHERE "id" = $1`, [parse({ id: int() }, { id: raw }).id], "Tournament not found");
 
 const prizes = (id: number) => many(`
   SELECT tp.placement, p.type, p.amount::float8 AS "amount", p.description, tp.status
