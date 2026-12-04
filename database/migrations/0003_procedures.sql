@@ -9,7 +9,7 @@
 --   Matches: sp_set_lineup, sp_calculate_standings,
 --            sp_choose_alliance_team,
 --            sp_build_round, sp_start_if_full, sp_advance_bracket, sp_close_registrations,
---            sp_complete_round
+--            sp_complete_round, sp_start_tournament, sp_correct_result, sp_flip_result
 --   Simple : sp_change_password, sp_create_admin, sp_request_join_team,
 --            sp_decide_join_request, sp_decide_registration, sp_file_dispute
 --   Complex: sp_create_team, sp_create_alliance, sp_register_tournament,
@@ -30,6 +30,45 @@ DROP PROCEDURE IF EXISTS sp_schedule_match(varchar, int, varchar, timestamp, int
 DROP PROCEDURE IF EXISTS sp_delete_match(varchar, int);
 --> statement-breakpoint
 DROP PROCEDURE IF EXISTS sp_update_match(varchar, int, timestamp, int, int);
+--> statement-breakpoint
+
+-- names for error messages: users see names, never ids
+CREATE OR REPLACE FUNCTION tournament_label(p_tournament int) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT coalesce((SELECT tournament_name::text FROM tournament WHERE tournament_id = p_tournament), 'this tournament')
+$$;
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION match_label(p_match int) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT coalesce((SELECT match_name::text FROM "match" WHERE match_id = p_match), 'this match')
+$$;
+--> statement-breakpoint
+
+-- The name of another unfinished tournament, with overlapping dates, that this side is already in
+-- (registered or approved; p_approved_only for approved only), or NULL. A side is a team
+-- (p_alliance NULL) or an alliance, which brings along its accepted teams. A team also brings its alliance.
+CREATE OR REPLACE FUNCTION schedule_clash(p_tournament int, p_team varchar, p_alliance varchar, p_approved_only boolean)
+RETURNS text LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN (
+  WITH me AS (SELECT start_date, end_date FROM tournament WHERE tournament_id = p_tournament),
+  teams AS (
+    SELECT team_name FROM team WHERE p_alliance IS NOT NULL AND alliance_name = p_alliance AND alliance_status = 'accepted'
+    UNION SELECT p_team WHERE p_team IS NOT NULL),
+  alliances AS (
+    SELECT p_alliance AS alliance_name WHERE p_alliance IS NOT NULL
+    UNION SELECT alliance_name FROM team WHERE team_name = p_team AND alliance_status = 'accepted')
+  SELECT o.tournament_name::text
+    FROM tournament o, me
+   WHERE o.tournament_id <> p_tournament
+     AND o.start_date <= me.end_date AND me.start_date <= o.end_date
+     AND NOT EXISTS (SELECT 1 FROM prizes_in_tournament pt WHERE pt.tournament_id = o.tournament_id AND pt.status = 'distributed')
+     AND (EXISTS (SELECT 1 FROM teams_in_tournament x WHERE x.tournament_id = o.tournament_id
+                     AND x.team_name IN (SELECT team_name FROM teams)
+                     AND x.status IN ('approved', CASE WHEN p_approved_only THEN 'approved' ELSE 'pending' END))
+          OR EXISTS (SELECT 1 FROM alliances_in_tournament x WHERE x.tournament_id = o.tournament_id
+                     AND x.alliance_name IN (SELECT alliance_name FROM alliances)
+                     AND x.status IN ('approved', CASE WHEN p_approved_only THEN 'approved' ELSE 'pending' END)))
+   ORDER BY o.start_date LIMIT 1);
+END $$;
 --> statement-breakpoint
 
 -- Player asks to join a team
@@ -75,10 +114,24 @@ DECLARE
   v_status text := CASE WHEN p_approve THEN 'approved' ELSE 'rejected' END;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer) THEN
-    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+    RAISE EXCEPTION '% does not organize %', p_organizer, tournament_label(p_tournament);
   END IF;
-  IF p_approve AND EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND start_date <= current_date) THEN
+  IF p_approve AND (EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND start_date <= current_date)
+                    OR EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament)) THEN
     RAISE EXCEPTION 'The tournament has started; registrations are closed';
+  END IF;
+  -- dates may have been edited since the registration: the side may not be approved in two overlapping tournaments
+  IF p_approve THEN
+    DECLARE
+      v_alliance_t boolean := EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = p_tournament);
+      v_clash text;
+    BEGIN
+      v_clash := schedule_clash(p_tournament, CASE WHEN v_alliance_t THEN NULL ELSE p_participant END,
+                                CASE WHEN v_alliance_t THEN p_participant END, true);
+      IF v_clash IS NOT NULL THEN
+        RAISE EXCEPTION '% is already approved in %, whose dates overlap', p_participant, v_clash;
+      END IF;
+    END;
   END IF;
   IF EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = p_tournament) THEN
     UPDATE alliances_in_tournament SET status = v_status
@@ -88,7 +141,7 @@ BEGIN
      WHERE tournament_id = p_tournament AND team_name = p_participant AND status = 'pending';
   END IF;
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'No pending registration for % in tournament %', p_participant, p_tournament;
+    RAISE EXCEPTION 'No pending registration for % in %', p_participant, tournament_label(p_tournament);
   END IF;
   IF p_approve THEN
     CALL sp_start_if_full(p_tournament);
@@ -158,6 +211,7 @@ LANGUAGE plpgsql AS $$
 DECLARE
   v_team varchar;
   v_alliance varchar;
+  v_clash text;
 BEGIN
   SELECT team_name INTO v_team FROM leader WHERE username = p_leader;
   IF v_team IS NULL THEN
@@ -168,6 +222,9 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND has_prerequisites) THEN
     RAISE EXCEPTION 'Participants enter this tournament only through its qualifiers';
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament) THEN
+    RAISE EXCEPTION '% has already started; registration is closed', tournament_label(p_tournament);
   END IF;
   -- every place (2 ^ stages) is already approved
   IF (SELECT power(2, number_of_stages) FROM tournament WHERE tournament_id = p_tournament)
@@ -180,8 +237,16 @@ BEGIN
     IF v_alliance IS NULL THEN
       RAISE EXCEPTION 'Only an alliance leader can register for an alliance tournament';
     END IF;
+    v_clash := schedule_clash(p_tournament, NULL, v_alliance, false);
+    IF v_clash IS NOT NULL THEN
+      RAISE EXCEPTION '% (or one of its teams) is already in %, whose dates overlap', v_alliance, v_clash;
+    END IF;
     INSERT INTO alliances_in_tournament (tournament_id, alliance_name) VALUES (p_tournament, v_alliance);
   ELSE
+    v_clash := schedule_clash(p_tournament, v_team, NULL, false);
+    IF v_clash IS NOT NULL THEN
+      RAISE EXCEPTION '% (or its alliance) is already in %, whose dates overlap', v_team, v_clash;
+    END IF;
     INSERT INTO teams_in_tournament (tournament_id, team_name) VALUES (p_tournament, v_team);
   END IF;
 END $$;
@@ -262,6 +327,43 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
+-- Organizer replaces the prizes (1st, 2nd, 3rd place; same format as sp_create_tournament) before the
+-- tournament starts. A qualifier keeps its qualification prizes: the triggers check them at commit.
+CREATE OR REPLACE PROCEDURE sp_update_prizes(p_organizer varchar, p_tournament int, p_prizes jsonb)
+LANGUAGE plpgsql AS $$
+DECLARE
+  t tournament%ROWTYPE;
+  v_old int[];
+  v_prize int;
+  v_item jsonb;
+  v_place bigint;
+BEGIN
+  SELECT * INTO t FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
+  IF t.tournament_id IS NULL THEN
+    RAISE EXCEPTION '% does not organize %', p_organizer, tournament_label(p_tournament);
+  END IF;
+  IF t.start_date <= current_date OR EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament) THEN
+    RAISE EXCEPTION 'The prizes of % can only change before it starts', t.tournament_name;
+  END IF;
+  IF jsonb_typeof(p_prizes) IS DISTINCT FROM 'array' OR jsonb_array_length(p_prizes) NOT BETWEEN 1 AND 3 THEN
+    RAISE EXCEPTION 'Between one and three prizes are required';
+  END IF;
+  IF jsonb_array_length(p_prizes) > power(2, t.number_of_stages) THEN
+    RAISE EXCEPTION '% has only % places', t.tournament_name, power(2, t.number_of_stages)::int;
+  END IF;
+  SELECT array_agg(prize_id) INTO v_old FROM prizes_in_tournament WHERE tournament_id = p_tournament;
+  DELETE FROM prizes_in_tournament WHERE tournament_id = p_tournament;
+  DELETE FROM prize WHERE prize_id = ANY (v_old);
+  FOR v_item, v_place IN SELECT * FROM jsonb_array_elements(p_prizes) WITH ORDINALITY LOOP
+    INSERT INTO prize (type, amount, description)
+    VALUES (v_item->>'type', (v_item->>'amount')::numeric,
+            coalesce(v_item->>'description', t.tournament_name || ' - place ' || v_place))
+    RETURNING prize_id INTO v_prize;
+    INSERT INTO prizes_in_tournament (tournament_id, prize_id, placement) VALUES (p_tournament, v_prize, v_place);
+  END LOOP;
+END $$;
+--> statement-breakpoint
+
 -- Placements calculated from the knockout results. A side is a team, or an alliance in alliance tournaments.
 -- Final (last round): winner 1st, loser 2nd. Third-place match (last round, between semi-final losers): 3rd, 4th.
 -- A side knocked out in an earlier round r gets place 2^(stages - r) + 1 (shared, e.g. 5th).
@@ -277,7 +379,7 @@ BEGIN
   SELECT number_of_stages INTO v_stages FROM tournament
    WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
   IF NOT FOUND THEN
-    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+    RAISE EXCEPTION '% does not organize %', p_organizer, tournament_label(p_tournament);
   END IF;
   IF EXISTS (SELECT 1 FROM prizes_in_tournament WHERE tournament_id = p_tournament AND status = 'distributed') THEN
     RAISE EXCEPTION 'Prizes were already distributed; the standings are final';
@@ -358,10 +460,10 @@ LANGUAGE plpgsql AS $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM "match" m JOIN tournament t USING (tournament_id)
                   WHERE m.match_id = p_match AND t.organizer_name = p_organizer) THEN
-    RAISE EXCEPTION '% does not organize match %', p_organizer, p_match;
+    RAISE EXCEPTION '% does not organize %', p_organizer, match_label(p_match);
   END IF;
   IF EXISTS (SELECT 1 FROM "match" WHERE match_id = p_match AND scheduled_time > localtimestamp AND NOT completed) THEN
-    RAISE EXCEPTION 'Match % has not been played yet', p_match;
+    RAISE EXCEPTION '% has not been played yet', match_label(p_match);
   END IF;
   IF (SELECT count(*) FROM players_in_match WHERE match_id = p_match)
      <> (SELECT 2 * g.team_size FROM "match" m JOIN game g ON g.game_name = m.game WHERE m.match_id = p_match) THEN
@@ -377,7 +479,7 @@ BEGIN
   UPDATE teams_in_match SET winner = p_winner
    WHERE match_id = p_match AND winner IS NULL AND p_winner IN (team1, team2);
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'Result already recorded, or % does not play in match %', p_winner, p_match;
+    RAISE EXCEPTION 'The result is already recorded, or % does not play in %', p_winner, match_label(p_match);
   END IF;
   UPDATE player p
      SET points = greatest(p.points + CASE WHEN x.team_name = p_winner THEN 25 ELSE -15 END, 0)
@@ -396,23 +498,63 @@ END $$;
 -- Organizer keeps the result (reject) or overturns it (uphold), moving the points to the other side
 CREATE OR REPLACE PROCEDURE sp_resolve_dispute(p_organizer varchar, p_leader varchar, p_match int, p_uphold boolean)
 LANGUAGE plpgsql AS $$
-DECLARE
-  v_new_winner varchar;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM "match" m JOIN tournament t USING (tournament_id)
                   WHERE m.match_id = p_match AND t.organizer_name = p_organizer) THEN
-    RAISE EXCEPTION '% does not organize match %', p_organizer, p_match;
+    RAISE EXCEPTION '% does not organize %', p_organizer, match_label(p_match);
   END IF;
   UPDATE dispute SET status = CASE WHEN p_uphold THEN 'upheld' ELSE 'rejected' END
    WHERE leader_name = p_leader AND match_id = p_match AND status = 'pending';
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'No pending dispute by % for match %', p_leader, p_match;
+    RAISE EXCEPTION 'No pending dispute by % about %', p_leader, match_label(p_match);
   END IF;
   IF NOT p_uphold THEN
     RETURN;
   END IF;
-  IF EXISTS (SELECT 1 FROM "match" m JOIN prizes_in_tournament pt USING (tournament_id)
-              WHERE m.match_id = p_match AND pt.status = 'distributed') THEN
+  CALL sp_flip_result(p_match);
+  -- the other leader's dispute about the same result is now settled too
+  UPDATE dispute SET status = 'rejected' WHERE match_id = p_match AND status = 'pending';
+END $$;
+--> statement-breakpoint
+
+-- Organizer fixes a result recorded with the wrong winner. Allowed while no later round has a result
+-- and the prizes are not distributed; a pending dispute about the match is decided instead.
+CREATE OR REPLACE PROCEDURE sp_correct_result(p_organizer varchar, p_match int, p_winner varchar)
+LANGUAGE plpgsql AS $$
+DECLARE tm teams_in_match%ROWTYPE;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "match" m JOIN tournament t USING (tournament_id)
+                  WHERE m.match_id = p_match AND t.organizer_name = p_organizer) THEN
+    RAISE EXCEPTION '% does not organize %', p_organizer, match_label(p_match);
+  END IF;
+  SELECT * INTO tm FROM teams_in_match WHERE match_id = p_match;
+  IF tm.winner IS NULL THEN
+    RAISE EXCEPTION '% has no result to correct', match_label(p_match);
+  END IF;
+  IF p_winner NOT IN (tm.team1, tm.team2) THEN
+    RAISE EXCEPTION '% does not play in %', p_winner, match_label(p_match);
+  END IF;
+  IF p_winner = tm.winner THEN
+    RAISE EXCEPTION '% is already the winner of %', p_winner, match_label(p_match);
+  END IF;
+  IF EXISTS (SELECT 1 FROM dispute WHERE match_id = p_match AND status = 'pending') THEN
+    RAISE EXCEPTION '% has a pending dispute; uphold or reject it instead', match_label(p_match);
+  END IF;
+  CALL sp_flip_result(p_match);
+END $$;
+--> statement-breakpoint
+
+-- Swaps the winner of a played match: moves the points (+25 / -15 the other way) and redraws the rounds
+-- drawn from it. Used when a dispute is upheld or a result is corrected; never by a user directly.
+CREATE OR REPLACE PROCEDURE sp_flip_result(p_match int)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_new_winner varchar;
+  v_tournament int;
+BEGIN
+  SELECT tournament_id INTO v_tournament FROM "match" WHERE match_id = p_match;
+  PERFORM 1 FROM tournament WHERE tournament_id = v_tournament FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM prizes_in_tournament WHERE tournament_id = v_tournament AND status = 'distributed') THEN
     RAISE EXCEPTION 'Prizes were already distributed; the result cannot be changed';
   END IF;
   -- later rounds were drawn from this result: redraw them, unless one was already played
@@ -434,13 +576,7 @@ BEGIN
     JOIN (SELECT username, team_name FROM member WHERE status = 'accepted'
           UNION ALL SELECT username, team_name FROM leader) x USING (username)
    WHERE pm.match_id = p_match AND p.username = pm.username;
-  -- the other leader's dispute about the same result is now settled too
-  UPDATE dispute SET status = 'rejected' WHERE match_id = p_match AND status = 'pending';
-  DECLARE v_next int;
-  BEGIN
-    SELECT tournament_id INTO v_next FROM "match" WHERE match_id = p_match;
-    CALL sp_advance_bracket(v_next);
-  END;
+  CALL sp_advance_bracket(v_tournament);
 END $$;
 --> statement-breakpoint
 
@@ -506,10 +642,10 @@ DECLARE
   v_is_alliance boolean;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer) THEN
-    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+    RAISE EXCEPTION '% does not organize %', p_organizer, tournament_label(p_tournament);
   END IF;
   IF EXISTS (SELECT 1 FROM prizes_in_tournament WHERE tournament_id = p_tournament AND status = 'distributed') THEN
-    RAISE EXCEPTION 'Prizes of tournament % were already distributed', p_tournament;
+    RAISE EXCEPTION 'The prizes of % were already distributed', tournament_label(p_tournament);
   END IF;
 
   IF EXISTS (SELECT 1 FROM dispute d JOIN "match" m USING (match_id)
@@ -715,10 +851,10 @@ BEGIN
     JOIN game g ON g.game_name = m.game
    WHERE l.username = p_leader AND tm.match_id = p_match AND tm.winner IS NULL;
   IF v_team IS NULL THEN
-    RAISE EXCEPTION '% has no unplayed match %', p_leader, p_match;
+    RAISE EXCEPTION '% does not lead a team in %, or it has already been played', p_leader, match_label(p_match);
   END IF;
   IF EXISTS (SELECT 1 FROM "match" WHERE match_id = p_match AND completed) THEN
-    RAISE EXCEPTION 'Match % is completed; its lineup can no longer change', p_match;
+    RAISE EXCEPTION '% is completed; its lineup can no longer change', match_label(p_match);
   END IF;
   IF (SELECT count(DISTINCT x) FROM unnest(p_players) x) IS DISTINCT FROM v_size OR cardinality(p_players) <> v_size THEN
     RAISE EXCEPTION 'The lineup needs exactly % different players', v_size;
@@ -954,9 +1090,16 @@ END $$;
 
 -- Rejects registrations still waiting when their tournament has started. The API runs it at start-up
 -- and every hour; it returns how many it rejected.
-CREATE OR REPLACE PROCEDURE sp_close_registrations(INOUT p_rejected int DEFAULT NULL)
+DROP PROCEDURE IF EXISTS sp_close_registrations(int);
+--> statement-breakpoint
+-- Run by the API at start-up and every hour, for tournaments whose start date has arrived:
+--   * registrations still waiting are rejected (p_rejected)
+--   * a tournament that is not full but has two or more participants is drawn now; the best seeds get
+--     byes into round 2 (p_drawn)
+--   * one with fewer than two participants is left for its organizer to cancel (see /organizer/tournaments)
+CREATE OR REPLACE PROCEDURE sp_close_registrations(INOUT p_rejected int DEFAULT NULL, INOUT p_drawn int DEFAULT NULL)
 LANGUAGE plpgsql AS $$
-DECLARE v_alliances int;
+DECLARE v_alliances int; v_t int;
 BEGIN
   UPDATE teams_in_tournament x SET status = 'rejected' FROM tournament t
    WHERE t.tournament_id = x.tournament_id AND x.status = 'pending' AND t.start_date <= current_date;
@@ -965,6 +1108,52 @@ BEGIN
    WHERE t.tournament_id = x.tournament_id AND x.status = 'pending' AND t.start_date <= current_date;
   GET DIAGNOSTICS v_alliances = ROW_COUNT;
   p_rejected := p_rejected + v_alliances;
+
+  p_drawn := 0;
+  FOR v_t IN SELECT t.tournament_id FROM tournament t
+              WHERE t.start_date <= current_date
+                AND NOT EXISTS (SELECT 1 FROM "match" m WHERE m.tournament_id = t.tournament_id)
+                AND (SELECT count(*) FROM teams_in_tournament x WHERE x.tournament_id = t.tournament_id AND x.status = 'approved')
+                  + (SELECT count(*) FROM alliances_in_tournament x WHERE x.tournament_id = t.tournament_id AND x.status = 'approved') >= 2
+              ORDER BY t.start_date, t.tournament_id LOOP
+    BEGIN
+      CALL sp_build_round(v_t);
+      p_drawn := p_drawn + 1;
+    EXCEPTION WHEN raise_exception THEN
+      -- for example no free venue or referee: leave it to the organizer and go on with the others
+      RAISE WARNING 'Could not draw %: %', tournament_label(v_t), SQLERRM;
+    END;
+  END LOOP;
+END $$;
+--> statement-breakpoint
+
+-- Organizer starts a tournament before it is full, and before its start date if they like: it is drawn
+-- with the approved participants (at least two); the best seeds skip round 1 (byes). Registrations still
+-- waiting are rejected. A tournament fed by qualifiers waits until they have all distributed their prizes.
+CREATE OR REPLACE PROCEDURE sp_start_tournament(p_organizer varchar, p_tournament int)
+LANGUAGE plpgsql AS $$
+DECLARE v_approved int;
+BEGIN
+  PERFORM 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% does not organize %', p_organizer, tournament_label(p_tournament);
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament) THEN
+    RAISE EXCEPTION '% has already been drawn', tournament_label(p_tournament);
+  END IF;
+  IF EXISTS (SELECT 1 FROM tournament_prerequisites r JOIN prizes_in_tournament pt ON pt.tournament_id = r.sub_tournament
+              WHERE r.main_tournament = p_tournament AND pt.status <> 'distributed') THEN
+    RAISE EXCEPTION 'The qualifiers of % have not all distributed their prizes yet', tournament_label(p_tournament);
+  END IF;
+  SELECT (SELECT count(*) FROM teams_in_tournament WHERE tournament_id = p_tournament AND status = 'approved')
+       + (SELECT count(*) FROM alliances_in_tournament WHERE tournament_id = p_tournament AND status = 'approved')
+    INTO v_approved;
+  IF v_approved < 2 THEN
+    RAISE EXCEPTION 'At least two approved participants are needed to start %', tournament_label(p_tournament);
+  END IF;
+  CALL sp_build_round(p_tournament);
+  UPDATE teams_in_tournament SET status = 'rejected' WHERE tournament_id = p_tournament AND status = 'pending';
+  UPDATE alliances_in_tournament SET status = 'rejected' WHERE tournament_id = p_tournament AND status = 'pending';
 END $$;
 --> statement-breakpoint
 
@@ -991,7 +1180,7 @@ DECLARE v_round int; v_short text;
 BEGIN
   PERFORM 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
   IF NOT FOUND THEN
-    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+    RAISE EXCEPTION '% does not organize %', p_organizer, tournament_label(p_tournament);
   END IF;
   SELECT max(round) INTO v_round FROM "match" WHERE tournament_id = p_tournament;
   IF v_round IS NULL THEN
@@ -1034,7 +1223,7 @@ BEGIN
    WHERE tm.match_id = p_match AND te.alliance_name = v_alliance AND tm.winner IS NULL;
   IF v_old IS NULL OR m.scheduled_time <= localtimestamp OR m.completed
      OR NOT EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = m.tournament_id) THEN
-    RAISE EXCEPTION '% has no upcoming alliance match %', p_leader, p_match;
+    RAISE EXCEPTION '% is not an upcoming match of the alliance led by %', match_label(p_match), p_leader;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM team WHERE team_name = p_team AND alliance_name = v_alliance AND alliance_status = 'accepted') THEN
     RAISE EXCEPTION '% is not a team of %', p_team, v_alliance;
@@ -1080,7 +1269,7 @@ BEGIN
   END IF;
   SELECT start_date INTO v_start FROM tournament WHERE tournament_id = p_tournament FOR UPDATE;
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'Tournament % does not exist', p_tournament;
+    RAISE EXCEPTION 'This tournament does not exist';
   END IF;
   IF v_start <= current_date THEN
     RAISE EXCEPTION 'The tournament has already started';
@@ -1130,7 +1319,7 @@ DECLARE
 BEGIN
   SELECT * INTO t FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
   IF NOT FOUND THEN
-    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+    RAISE EXCEPTION '% does not organize %', p_organizer, tournament_label(p_tournament);
   END IF;
   IF t.start_date <= current_date THEN
     RAISE EXCEPTION 'The tournament has already started';
@@ -1179,7 +1368,7 @@ DECLARE
 BEGIN
   PERFORM 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
   IF NOT FOUND THEN
-    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+    RAISE EXCEPTION '% does not organize %', p_organizer, tournament_label(p_tournament);
   END IF;
   IF EXISTS (SELECT 1 FROM "match" m JOIN teams_in_match tm USING (match_id)
               WHERE m.tournament_id = p_tournament AND tm.winner IS NOT NULL)
@@ -1202,7 +1391,7 @@ BEGIN
   PERFORM 1 FROM "match" m JOIN tournament t USING (tournament_id)
    WHERE m.match_id = p_match AND t.organizer_name = p_organizer FOR UPDATE OF m;
   IF NOT FOUND THEN
-    RAISE EXCEPTION '% does not organize match %', p_organizer, p_match;
+    RAISE EXCEPTION '% does not organize %', p_organizer, match_label(p_match);
   END IF;
   IF EXISTS (SELECT 1 FROM teams_in_match WHERE match_id = p_match AND winner IS NOT NULL) THEN
     RAISE EXCEPTION 'A match with a result cannot be changed';

@@ -142,7 +142,7 @@ await bad("non-leader cannot decide", "/leader/join-requests/decision", { player
 await ok("leader accepts", "/leader/join-requests/decision", { player: mate, approve: true }, leadToken);
 await ok("create alliance", "/leader/alliances", { alliance: `Alliance ${stamp}` }, leadToken);
 const base = { startDate: "2999-01-01", endDate: "2999-01-03", stages: 1, country: "Egypt", minimumRank: 1, sponsorId: 1, prizes: [{ type: "Cash", amount: 300 }, { type: "Physical", description: "Headsets" }] };
-const tt = await ok("create team tournament", "/organizer/tournaments", { ...base, name: "T", games: ["Valorant"] }, orgMena);
+const tt = await ok("create team tournament", "/organizer/tournaments", { ...base, name: "T", startDate: "2999-04-10", endDate: "2999-04-12", games: ["Valorant"] }, orgMena);
 const at = await ok("create alliance tournament", "/organizer/tournaments", { ...base, startDate: "2999-03-01", endDate: "2999-03-03", name: "A", games: ["Valorant", "Dota 2", "Counter-Strike 2"] }, orgMena);
 await bad("tournament without prizes", "/organizer/tournaments", { ...base, name: "N", games: ["Valorant"], prizes: [] }, orgMena, 400);
 // a main tournament with 4 places that teams enter only through qualifiers
@@ -690,6 +690,100 @@ await ok("alliance standings", "/organizer/standings", duelComplete, orgMena);
 await ok("alliance prizes", "/organizer/distribute-prizes", duelComplete, orgMena);
 body = (await req("GET", `/tournaments/${duel.tournamentId}/standings`)).body;
 check("all 4 alliances placed", body.map((x) => x.placement).sort().join() === "1,2,3,4" && body.every((x) => allianceNames.includes(x.name)), JSON.stringify(body));
+
+// error messages name things instead of showing ids
+r = await req("POST", "/organizer/match-results", { matchId: match.matchId, winner: team }, orgMena);
+check("a match is named in errors", r.status === 409 && r.body.error.includes(drawn[0].matchName) && !/match \d/.test(r.body.error), JSON.stringify(r));
+r = await req("POST", "/organizer/registrations/decision", { tournamentId: rl.tournamentId, participant: team, approve: true }, orgEuro);
+check("a tournament is named in errors", r.status === 403 && r.body.error.includes("RL") && !/tournament \d/.test(r.body.error), JSON.stringify(r));
+
+// "Start tournament now": 3 of 4 places, before the start date; the best seed gets a bye
+const crewToken = (name) => crew.get(name)[0];
+const early = await ok("tournament to start early", "/organizer/tournaments",
+  { ...base, name: "Early " + stamp, startDate: "2999-09-01", endDate: "2999-09-02", stages: 2, games: ["Rocket League"] }, orgMena);
+const earlyId = { tournamentId: early.tournamentId };
+const earlyTeams = [team, `Crew2 ${stamp}`, `Crew3 ${stamp}`];
+for (const name of [...earlyTeams, team2]) await ok("register early " + name, "/leader/registrations", earlyId, crewToken(name));
+await ok("approve first", "/organizer/registrations/decision", { ...earlyId, participant: team, approve: true }, orgMena);
+r = await req("POST", "/organizer/start-tournament", earlyId, orgMena);
+check("starting needs two participants", r.status === 409 && /At least two/.test(r.body.error), JSON.stringify(r));
+for (const name of earlyTeams.slice(1)) await ok("approve " + name, "/organizer/registrations/decision", { ...earlyId, participant: name, approve: true }, orgMena);
+await bad("someone else's tournament cannot be started", "/organizer/start-tournament", earlyId, orgEuro, 403);
+await ok("start tournament now", "/organizer/start-tournament", earlyId, orgMena);
+await bad("start twice", "/organizer/start-tournament", earlyId, orgMena);
+r = await req("GET", `/tournaments/${early.tournamentId}/participants`);
+check("the waiting registration is rejected at the start", r.body.find((x) => x.name === team2)?.status === "rejected", JSON.stringify(r.body));
+await bad("no registration once started", "/leader/registrations", earlyId, crewToken(team2));
+let early1 = (await req("GET", `/matches?tournamentId=${early.tournamentId}`)).body;
+check("round 1 has one match; the top seed has a bye", early1.length === 1 && early1[0].round === 1, JSON.stringify(early1));
+await lineups(early1);
+await ok("complete early round 1", "/organizer/complete-round", earlyId, orgMena);
+await ok("early round 1 result", "/organizer/match-results", { matchId: early1[0].id, winner: early1[0].team1 }, orgMena);
+let early2 = (await req("GET", `/matches?tournamentId=${early.tournamentId}&round=2`)).body;
+check("final drawn with the bye team and the winner", early2.length === 1 && [early2[0].team1, early2[0].team2].includes(early1[0].team1), JSON.stringify(early2));
+
+// correcting a wrong result redraws the next round
+await bad("correct to the same winner", "/organizer/match-results/correct", { matchId: early1[0].id, winner: early1[0].team1 }, orgMena);
+await bad("correct someone else's match", "/organizer/match-results/correct", { matchId: early1[0].id, winner: early1[0].team2 }, orgEuro, 403);
+await bad("correct a match without a result", "/organizer/match-results/correct", { matchId: early2[0].id, winner: early2[0].team1 }, orgMena);
+await ok("correct the result", "/organizer/match-results/correct", { matchId: early1[0].id, winner: early1[0].team2 }, orgMena);
+early1 = (await req("GET", `/matches?tournamentId=${early.tournamentId}&round=1`)).body;
+early2 = (await req("GET", `/matches?tournamentId=${early.tournamentId}&round=2`)).body;
+check("the corrected winner is recorded", early1[0].winner === early1[0].team2, JSON.stringify(early1));
+check("the final is redrawn with the corrected winner", early2.length === 1 && [early2[0].team1, early2[0].team2].includes(early1[0].team2)
+  && ![early2[0].team1, early2[0].team2].includes(early1[0].team1), JSON.stringify(early2));
+await ok("loser disputes the corrected result", "/leader/disputes", { matchId: early1[0].id, description: "again" }, crewToken(early1[0].team1));
+await bad("no correction while a dispute is pending", "/organizer/match-results/correct", { matchId: early1[0].id, winner: early1[0].team1 }, orgMena);
+await ok("reject that dispute", "/organizer/disputes/decision",
+  { leader: await meName(crewToken(early1[0].team1)), matchId: early1[0].id, uphold: false }, orgMena);
+await lineups(early2);
+await ok("complete the final", "/organizer/complete-round", earlyId, orgMena);
+await ok("final result", "/organizer/match-results", { matchId: early2[0].id, winner: early2[0].team1 }, orgMena);
+await bad("no correction once a later round is played", "/organizer/match-results/correct", { matchId: early1[0].id, winner: early1[0].team1 }, orgMena);
+await ok("early prizes", "/organizer/distribute-prizes", earlyId, orgMena);
+body = (await req("GET", `/tournaments/${early.tournamentId}/standings`)).body;
+check("3 teams placed 1 to 3", body.map((x) => x.placement).sort().join() === "1,2,3", JSON.stringify(body));
+
+// editing prizes before the start
+const pz = await ok("tournament for prize edits", "/organizer/tournaments",
+  { ...base, name: "Prizes " + stamp, startDate: "2999-10-01", endDate: "2999-10-02", stages: 2, games: ["Valorant"] }, orgMena);
+const newPrizes = { prizes: [{ type: "Cash", amount: 900 }, { type: "Physical", description: "Mouse" }, { type: "Physical", description: "Pad" }] };
+await status("edit prizes", "PUT", `/organizer/tournaments/${pz.tournamentId}/prizes`, orgMena, 200, newPrizes);
+r = await req("GET", `/tournaments/${pz.tournamentId}`);
+check("the new prizes are saved", r.body.prizes.length === 3 && r.body.prizes[0].amount === 900 && r.body.prizes[2].description === "Pad", JSON.stringify(r.body.prizes));
+await status("someone else's prizes", "PUT", `/organizer/tournaments/${pz.tournamentId}/prizes`, orgEuro, 403, newPrizes);
+await status("qualification prize without a main tournament", "PUT", `/organizer/tournaments/${pz.tournamentId}/prizes`, orgMena, 409,
+  { prizes: [{ type: "Qualification", description: "x" }] });
+await status("prizes need a valid format", "PUT", `/organizer/tournaments/${pz.tournamentId}/prizes`, orgMena, 400, { prizes: [] });
+await status("prizes are fixed once started", "PUT", `/organizer/tournaments/${early.tournamentId}/prizes`, orgMena, 409, newPrizes);
+await status("prizes are fixed for started tournaments", "PUT", "/organizer/tournaments/1/prizes", orgMena, 409, newPrizes);
+
+// clashing dates: team is approved in T (2999-04-10..12); its alliance is in A (2999-03-01..03)
+const clashTeam = await ok("overlapping team tournament", "/organizer/tournaments",
+  { ...base, name: "Clash " + stamp, startDate: "2999-04-11", endDate: "2999-04-13", games: ["Valorant"] }, orgMena);
+r = await req("POST", "/leader/registrations", { tournamentId: clashTeam.tournamentId }, leadToken);
+check("a team cannot enter two overlapping tournaments", r.status === 409 && /overlap/.test(r.body.error) && r.body.error.includes("T"), JSON.stringify(r));
+const clashAlliance = await ok("overlapping alliance tournament", "/organizer/tournaments",
+  { ...base, name: "ClashA " + stamp, startDate: "2999-03-02", endDate: "2999-03-04", games: ["Valorant", "Dota 2", "Counter-Strike 2"] }, orgMena);
+r = await req("POST", "/leader/registrations", { tournamentId: clashAlliance.tournamentId }, leadToken);
+check("an alliance cannot enter two overlapping tournaments", r.status === 409 && /overlap/.test(r.body.error), JSON.stringify(r));
+const clashViaAlliance = await ok("team tournament during the alliance's", "/organizer/tournaments",
+  { ...base, name: "ClashB " + stamp, startDate: "2999-03-03", endDate: "2999-03-03", games: ["Valorant"] }, orgMena);
+r = await req("POST", "/leader/registrations", { tournamentId: clashViaAlliance.tournamentId }, crewToken(team2));
+check("a team cannot play while its alliance plays elsewhere", r.status === 409 && /overlap/.test(r.body.error), JSON.stringify(r));
+await ok("no clash on other dates", "/leader/registrations", { tournamentId: pz.tournamentId }, leadToken);
+
+// left for the runner: 3 of 4 places, drawn by the hourly job once its start date arrives
+const late = await ok("tournament filled to 3 of 4", "/organizer/tournaments",
+  { ...base, name: "Late " + stamp, startDate: "2999-11-01", endDate: "2999-11-03", stages: 2, games: ["Rocket League"] }, orgMena);
+for (const name of earlyTeams) {
+  await ok("register late " + name, "/leader/registrations", { tournamentId: late.tournamentId }, crewToken(name));
+  await ok("approve late " + name, "/organizer/registrations/decision", { tournamentId: late.tournamentId, participant: name, approve: true }, orgMena);
+}
+const lonely = await ok("tournament with one participant", "/organizer/tournaments",
+  { ...base, name: "Lonely " + stamp, startDate: "2999-11-01", endDate: "2999-11-03", stages: 2, games: ["Valorant"] }, orgMena);
+await ok("register lonely", "/leader/registrations", { tournamentId: lonely.tournamentId }, crewToken(team2));
+await ok("approve lonely", "/organizer/registrations/decision", { tournamentId: lonely.tournamentId, participant: team2, approve: true }, orgMena);
 
 // withdrawing and cancelling once matches exist
 await status("alliance cannot withdraw after matches", "DELETE", `/leader/registrations/${at.tournamentId}`, leadToken, 409);

@@ -92,6 +92,13 @@
       "when": 1796420484624,
       "tag": "0012_tournament_prerequisites_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796423765370,
+      "tag": "0013_readable_messages",
+      "breakpoints": true
     }
   ]
 }

@@ -28,11 +28,13 @@ app.use(errorHandler);
 
 app.listen(config.port, () => console.log(`API listening on http://localhost:${config.port}`));
 
-// registrations still waiting when their tournament starts are rejected: now, then every hour
+// when a tournament's start date arrives: reject registrations still waiting and draw it if it is not
+// full yet (byes for the best seeds). Now, then every hour.
 async function closeRegistrations() {
   try {
-    const { p_rejected } = await callProcedure("sp_close_registrations", [null]);
+    const { p_rejected, p_drawn } = await callProcedure("sp_close_registrations", [null, null]);
     if (p_rejected > 0) console.log(`Rejected ${p_rejected} registration(s) for tournaments that have started`);
+    if (p_drawn > 0) console.log(`Drew ${p_drawn} tournament(s) that started without filling every place`);
   } catch (e) {
     console.error("Could not close registrations:", e);
   }

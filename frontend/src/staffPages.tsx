@@ -156,6 +156,41 @@ function TournamentForm({ run, sponsors, ranks, games, countries, mine }: {
   );
 }
 
+/** Edits the 1st-3rd place prizes before the tournament starts. Places must be filled in order. */
+function PrizeEditor({ t, run }: { t: any; run: Run }) {
+  const places = Math.min(3, t.places);
+  const [prizes, setPrizes] = useState(() => Array.from({ length: places }, (_, i) => {
+    const p = t.prizes.find((x: any) => x.placement === i + 1);
+    return { type: p?.type ?? "", value: p ? String(p.type === "Cash" ? p.amount : p.description) : "" };
+  }));
+  const types = t.qualifiesFor ? ["Cash", "Physical", "Qualification"] : ["Cash", "Physical"];
+  const change = (i: number, patch: object) => setPrizes(prizes.map((p, k) => (k === i ? { ...p, ...patch } : p)));
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    const filled = prizes.slice(0, prizes.findIndex((p) => !p.type) === -1 ? places : prizes.findIndex((p) => !p.type));
+    run("PUT", `/organizer/tournaments/${t.id}/prizes`, {
+      prizes: filled.map((p) => p.type === "Cash" ? { type: "Cash", amount: Number(p.value) } : { type: p.type, description: p.value }),
+    });
+  };
+  return (
+    <form onSubmit={save} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "8px 0" }}>
+      <b>Prizes (before the start):</b>
+      {prizes.map((p, i) => (
+        <span key={i}>
+          {placeName[i]}{" "}
+          <select value={p.type} onChange={(e) => change(i, { type: e.target.value })}>
+            <option value="">-</option>
+            {types.map((x) => <option key={x}>{x}</option>)}
+          </select>{" "}
+          {p.type && <input size={12} placeholder={p.type === "Cash" ? "amount" : "description"} value={p.value}
+            onChange={(e) => change(i, { value: e.target.value })} />}
+        </span>
+      ))}
+      <button type="submit">Save prizes</button>
+    </form>
+  );
+}
+
 function ManageTournament({ id, run }: { id: number; run: Run }) {
   return (
     <Get path={`/tournaments/${id}`}>{(t) => (
@@ -171,10 +206,14 @@ function ManageTournament({ id, run }: { id: number; run: Run }) {
             ]} />
           )}</Get>
         )}</Get>
+        <PrizeEditor t={t} run={run} />
+        <Button label="Start tournament now" onClick={() => run("POST", "/organizer/start-tournament", { tournamentId: id })} />
         <Button label="Cancel tournament" onClick={() => run("DELETE", `/organizer/tournaments/${id}`)} />
         <Button label="Calculate standings" onClick={() => run("POST", "/organizer/standings", { tournamentId: id })} />
         <Button label="Distribute prizes" onClick={() => run("POST", "/organizer/distribute-prizes", { tournamentId: id })} />
-        <p><i>Matches are drawn by seeding as soon as all places (2 to the power of the stages) are approved.</i></p>
+        <p><i>Matches are drawn by seeding as soon as all places are approved. If places are still free on the start date,
+          or you press "Start tournament now" (at least 2 participants), it is drawn with the participants it has and
+          the best seeds skip round 1.</i></p>
 
         <h4>Matches</h4>
         <p>
@@ -189,9 +228,15 @@ function ManageTournament({ id, run }: { id: number; run: Run }) {
             { key: "scheduledTime", title: "Time", render: (m) => when(m.scheduledTime) },
             { key: "game", title: "Game" }, { key: "venueName", title: "Venue" }, { key: "refereeName", title: "Referee" },
             { key: "status", title: "Status", render: (m) => m.completed && !m.winner ? "completed, awaiting result" : m.status },
-            { key: "winner", title: "Result", render: (m) => m.winner ?? (m.status !== "awaiting result" ? "-" : [m.team1, m.team2].map((team) => (
+            { key: "winner", title: "Result", render: (m) => m.winner ? (
+              <>
+                {m.winner}{" "}
+                <Button label={`Correct: ${m.winner === m.team1 ? m.team2 : m.team1} won`} onClick={() => run("POST", "/organizer/match-results/correct",
+                  { matchId: m.id, winner: m.winner === m.team1 ? m.team2 : m.team1 })} />
+              </>
+            ) : m.status !== "awaiting result" ? "-" : [m.team1, m.team2].map((team) => (
               <Button key={team} label={`${team} won`} onClick={() => run("POST", "/organizer/match-results", { matchId: m.id, winner: team })} />
-            ))) },
+            )) },
             { key: "x", title: "Change", render: (m) => m.winner || m.completed ? "-" : (
               <>
                 <Form submit="Change" fields={[
@@ -247,7 +292,10 @@ export function Organizer() {
       <Get path="/organizer/tournaments?_end=200">{(rows) => (
         <Table rows={rows} columns={[
           { key: "tournamentName", title: "Tournament", render: (t) => link(`tournaments/${t.id}`, t.tournamentName) },
-          { key: "startDate", title: "Starts" }, { key: "status", title: "Status" }, { key: "type", title: "Type" },
+          { key: "startDate", title: "Starts" },
+          { key: "status", title: "Status", render: (t) => t.tooFewParticipants
+            ? <b style={{ color: "#b00" }}>started with fewer than 2 participants: cancel it</b> : t.status },
+          { key: "type", title: "Type" },
           { key: "pendingRegistrations", title: "Pending registrations" },
           { key: "matchesWithoutResult", title: "Matches without result" },
           { key: "pendingDisputes", title: "Pending disputes" },

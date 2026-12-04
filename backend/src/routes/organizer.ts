@@ -15,6 +15,8 @@ const post = (path: string, procedure: string, schema: Parameters<typeof procedu
 
 post("/organizer/registrations/decision", "sp_decide_registration", { tournamentId: int(), participant: str(100), approve: bool });
 post("/organizer/match-results", "sp_record_match_result", { matchId: int(), winner: str(100) });
+post("/organizer/match-results/correct", "sp_correct_result", { matchId: int(), winner: str(100) });
+post("/organizer/start-tournament", "sp_start_tournament", { tournamentId: int() });
 post("/organizer/disputes/decision", "sp_resolve_dispute", { leader: str(50), matchId: int(), uphold: bool });
 post("/organizer/standings", "sp_calculate_standings", { tournamentId: int() });
 post("/organizer/distribute-prizes", "sp_distribute_prizes", { tournamentId: int() });
@@ -70,7 +72,13 @@ organizerRouter.get("/organizer/tournaments", organizer, handle((req, res) => li
          (SELECT count(*) FROM "match" m JOIN teams_in_match tm ON tm.match_id = m.match_id
            WHERE m.tournament_id = x."id" AND tm.winner IS NULL)::int AS "matchesWithoutResult",
          (SELECT count(*) FROM dispute d JOIN "match" m ON m.match_id = d.match_id
-           WHERE m.tournament_id = x."id" AND d.status = 'pending')::int AS "pendingDisputes"
+           WHERE m.tournament_id = x."id" AND d.status = 'pending')::int AS "pendingDisputes",
+         -- started without enough participants to draw: only cancelling is left
+         (x."startDate" <= current_date
+          AND NOT EXISTS (SELECT 1 FROM "match" m WHERE m.tournament_id = x."id")
+          AND (SELECT count(*) FROM teams_in_tournament r WHERE r.tournament_id = x."id" AND r.status = 'approved')
+            + (SELECT count(*) FROM alliances_in_tournament r WHERE r.tournament_id = x."id" AND r.status = 'approved') < 2)
+           AS "tooFewParticipants"
     FROM (${tournamentSelect}) AS x WHERE x."organizerName" = $1`,
   ["startDate", "tournamentName", "status", "type", "pendingRegistrations", "matchesWithoutResult", "pendingDisputes"],
   "-startDate", [currentUser(req).username])));
@@ -113,6 +121,11 @@ organizerRouter.put("/organizer/tournaments/:id", organizer, handle(async (req) 
   requireChange(b);
   await callProcedure("sp_update_tournament", [currentUser(req).username, pathId(req.params.id), b.name ?? null, b.startDate ?? null,
     b.endDate ?? null, b.country ?? null, b.minimumRank ?? null, b.sponsorId ?? null]);
+}));
+
+organizerRouter.put("/organizer/tournaments/:id/prizes", organizer, handle(async (req) => {
+  const b = parse({ prizes: array(prize, 1, 3) }, req.body);
+  await callProcedure("sp_update_prizes", [currentUser(req).username, pathId(req.params.id), JSON.stringify(b.prizes)]);
 }));
 
 organizerRouter.delete("/organizer/tournaments/:id", organizer, handle(async (req) => {

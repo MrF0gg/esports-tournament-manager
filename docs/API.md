@@ -82,6 +82,9 @@ send cannot exceed the main tournament's 2^stages places, and a qualifier cannot
 tournament is drawn when it is full, or once every qualifier has distributed its prizes (with at least two participants).
 `GET /tournaments` rows carry `places, hasPrerequisites, qualifierPlaces`.
 | `PUT /organizer/tournaments/:id` | `name?, startDate?, endDate?, country?, minimumRank?, sponsorId?` | before the start only |
+| `PUT /organizer/tournaments/:id/prizes` | `prizes[{ type, amount?, description? }]` | replaces the 1st-3rd place prizes; before the start only |
+| `POST /organizer/start-tournament` | `tournamentId` | draws now with the approved participants (at least 2; byes for the best seeds); rejects waiting registrations |
+| `POST /organizer/match-results/correct` | `matchId, winner` | swaps a recorded winner while no later round has a result; redraws later rounds |
 | `DELETE /organizer/tournaments/:id` | | cancels if no match has a result |
 | `GET /organizer/registrations` | | pending registrations |
 | `POST /organizer/registrations/decision` | `tournamentId, participant, approve` | |
@@ -107,7 +110,11 @@ so a dispute can always still be upheld.
 
 **Registrations close by themselves.** When round 1 is drawn, registrations still pending are rejected. Once the start
 date arrives, pending registrations are rejected too (the API checks at start-up and every hour), and approving one
-returns 409.
+returns 409. At that point a tournament that is not full but has two or more participants is drawn with byes for the
+best seeds; one with fewer is marked `tooFewParticipants` in `GET /organizer/tournaments` for the organizer to cancel.
+
+**Overlapping dates.** A team cannot register for a tournament whose dates overlap another unfinished tournament it,
+or its alliance, is registered in; for an alliance tournament the same holds for the alliance and its teams.
 
 ## Admin
 | Method and path | Body | Returns / effect |
