@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   pgTable, serial, varchar, text, integer, boolean, timestamp, date, numeric,
-  primaryKey, check, unique, type AnyPgColumn,
+  primaryKey, check, unique, uniqueIndex, type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 /**
@@ -209,7 +209,8 @@ export const allianceTournaments = pgTable("alliance_tournament", {
   tournamentId: integer("tournament_id").primaryKey()
     .references(() => tournaments.tournamentId, { onDelete: "cascade" }),
   numberOfGames: integer("number_of_games").notNull(),
-}, (t) => [check("alliance_tournaments_games_pos", sql`${t.numberOfGames} > 0`)]);
+}, (t) => [// odd, so that two alliances can never tie
+  check("alliance_tournaments_games_odd", sql`${t.numberOfGames} >= 3 AND ${t.numberOfGames} % 2 = 1`)]);
 
 // Alliance Tournament Has Game (M:N)
 export const allianceTournamentGames = pgTable("games_in_alliance_tournament", {
@@ -229,6 +230,7 @@ export const teamTournamentTeams = pgTable("teams_in_tournament", {
   status: varchar("status", { length: 20 }).default("pending").notNull(),
 }, (t) => [
   primaryKey({ columns: [t.tournamentId, t.teamName] }),
+  uniqueIndex("ttt_unique_podium").on(t.tournamentId, t.placement).where(sql`${t.placement} <= 3`),
   check("ttt_status_valid", sql`${t.status} IN ('pending','approved','rejected')`),
   check("ttt_placement_pos", sql`${t.placement} IS NULL OR ${t.placement} > 0`),
 ]);
@@ -243,6 +245,7 @@ export const allianceTournamentAlliances = pgTable("alliances_in_tournament", {
   status: varchar("status", { length: 20 }).default("pending").notNull(),
 }, (t) => [
   primaryKey({ columns: [t.tournamentId, t.allianceName] }),
+  uniqueIndex("ata_unique_podium").on(t.tournamentId, t.placement).where(sql`${t.placement} <= 3`),
   check("ata_status_valid", sql`${t.status} IN ('pending','approved','rejected')`),
   check("ata_placement_pos", sql`${t.placement} IS NULL OR ${t.placement} > 0`),
 ]);
@@ -280,9 +283,7 @@ export const matches = pgTable("match", {
     .references(() => games.gameName, { onUpdate: "cascade" }),
 }, (t) => [
   check("matches_round_pos", sql`${t.round} > 0`),
-  // a referee cannot manage two matches at the same time
-  // (the same rule for venues is a trigger, because online venues are exempt)
-  unique("matches_referee_time_unique").on(t.refereeId, t.scheduledTime),
+  // a match lasts 1 hour; overlaps of referees, venues and teams are blocked by triggers
 ]);
 
 // Team Joins Match: a match is between exactly two teams (Team1, Team2); Winner is set once played
@@ -305,7 +306,7 @@ export const playerMatches = pgTable("players_in_match", {
   matchId: integer("match_id").notNull()
     .references(() => matches.matchId, { onDelete: "cascade" }),
   username: varchar("username", { length: 50 }).notNull()
-    .references(() => players.username, { onDelete: "cascade", onUpdate: "cascade" }),
+    .references(() => players.username, { onUpdate: "cascade" }), // history blocks deletion
 }, (t) => [primaryKey({ columns: [t.matchId, t.username] })]);
 
 // Leader Dispute Match (N:M) attrs: Status, Date, Description

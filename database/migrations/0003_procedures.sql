@@ -5,7 +5,8 @@
 --
 --   Rosters: sp_leave_team, sp_remove_member, sp_transfer_leadership,
 --            sp_request_join_alliance, sp_decide_alliance_request, sp_remove_from_alliance
---   Matches: sp_schedule_match, sp_set_lineup
+--   Matches: sp_schedule_match, sp_set_lineup, sp_calculate_standings,
+--            sp_generate_bracket, sp_choose_alliance_team
 --   Simple : sp_change_password, sp_create_admin, sp_request_join_team,
 --            sp_decide_join_request, sp_decide_registration, sp_file_dispute
 --   Complex: sp_create_team, sp_create_alliance, sp_register_tournament,
@@ -77,6 +78,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM leader l JOIN teams_in_match tm ON l.team_name IN (tm.team1, tm.team2)
                   WHERE l.username = p_leader AND tm.match_id = p_match AND tm.winner IS NOT NULL) THEN
     RAISE EXCEPTION 'Only a leader of a team in a finished match can dispute it';
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" m JOIN prizes_in_tournament pt USING (tournament_id)
+              WHERE m.match_id = p_match AND pt.status = 'distributed') THEN
+    RAISE EXCEPTION 'Prizes were already distributed; results are final';
   END IF;
   IF coalesce(btrim(p_description), '') = '' THEN
     RAISE EXCEPTION 'A description is required';
@@ -193,6 +198,96 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
+-- Placements calculated from the knockout results. A side is a team, or an alliance in alliance tournaments.
+-- Final (last round): winner 1st, loser 2nd. Third-place match (last round, between semi-final losers): 3rd, 4th.
+-- A side knocked out in an earlier round r gets place 2^(stages - r) + 1 (shared, e.g. 5th).
+CREATE OR REPLACE PROCEDURE sp_calculate_standings(p_organizer varchar, p_tournament int)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_stages int;
+  v_games int;
+  v_alliance boolean;
+  v_side record;
+  v_place int;
+BEGIN
+  SELECT number_of_stages INTO v_stages FROM tournament
+   WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+  END IF;
+  IF EXISTS (SELECT 1 FROM prizes_in_tournament WHERE tournament_id = p_tournament AND status = 'distributed') THEN
+    RAISE EXCEPTION 'Prizes were already distributed; the standings are final';
+  END IF;
+  SELECT number_of_games INTO v_games FROM alliance_tournament WHERE tournament_id = p_tournament;
+  v_alliance := FOUND;
+  v_games := coalesce(v_games, 1);
+  IF NOT EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament)
+     OR EXISTS (SELECT 1 FROM "match" m JOIN teams_in_match tm USING (match_id)
+                 WHERE m.tournament_id = p_tournament AND tm.winner IS NULL) THEN
+    RAISE EXCEPTION 'Every match of the tournament needs a result first';
+  END IF;
+
+  -- one row per side per round: did it win that pairing?
+  DROP TABLE IF EXISTS tmp_results;
+  CREATE TEMP TABLE tmp_results ON COMMIT DROP AS
+  WITH sides AS (
+    SELECT m.round, m.match_id,
+           CASE WHEN v_alliance THEN a.alliance_name ELSE a.team_name END AS side,
+           CASE WHEN v_alliance THEN b.alliance_name ELSE b.team_name END AS opponent,
+           (tm.winner = a.team_name)::int AS won
+      FROM "match" m
+      JOIN teams_in_match tm USING (match_id)
+      JOIN team a ON a.team_name IN (tm.team1, tm.team2)
+      JOIN team b ON b.team_name IN (tm.team1, tm.team2) AND b.team_name <> a.team_name
+     WHERE m.tournament_id = p_tournament)
+  SELECT round, side, opponent, sum(won) > v_games / 2 AS won, sum(1 - won) > v_games / 2 AS lost
+    FROM sides GROUP BY round, side, opponent;
+
+  IF EXISTS (SELECT 1 FROM tmp_results WHERE NOT won AND NOT lost) THEN
+    RAISE EXCEPTION 'A pairing is not decided yet: more games must be played';
+  END IF;
+  IF (SELECT count(*) FROM tmp_results r WHERE round = v_stages AND won
+        AND NOT EXISTS (SELECT 1 FROM tmp_results e WHERE e.side = r.side AND e.round < v_stages AND e.lost)) <> 1 THEN
+    RAISE EXCEPTION 'The final (round %) has not been played', v_stages;
+  END IF;
+  IF (SELECT count(*) FROM tmp_results WHERE round = v_stages - 1 AND lost) = 2
+     AND NOT EXISTS (SELECT 1 FROM tmp_results r WHERE r.round = v_stages
+                       AND EXISTS (SELECT 1 FROM tmp_results e WHERE e.side = r.side AND e.round = v_stages - 1 AND e.lost)) THEN
+    RAISE EXCEPTION 'Play the third-place match between the semi-final losers first';
+  END IF;
+
+  IF v_alliance THEN
+    UPDATE alliances_in_tournament SET placement = NULL WHERE tournament_id = p_tournament;
+  ELSE
+    UPDATE teams_in_tournament SET placement = NULL WHERE tournament_id = p_tournament;
+  END IF;
+
+  FOR v_side IN
+    SELECT side,
+           bool_or(round = v_stages) AS in_last,
+           bool_or(round = v_stages AND won) AS won_last,
+           bool_or(round < v_stages AND lost) AS lost_before,
+           bool_or(round = v_stages - 1 AND lost) AS lost_semi,
+           max(round) FILTER (WHERE lost) AS out_round
+      FROM tmp_results GROUP BY side
+  LOOP
+    v_place := CASE
+      WHEN v_side.in_last AND NOT v_side.lost_before THEN CASE WHEN v_side.won_last THEN 1 ELSE 2 END
+      WHEN v_side.in_last THEN CASE WHEN v_side.won_last THEN 3 ELSE 4 END
+      WHEN v_side.lost_semi THEN 3  -- only one semi-final loser (a bye in the other semi-final)
+      ELSE power(2, v_stages - v_side.out_round)::int + 1
+    END;
+    IF v_alliance THEN
+      UPDATE alliances_in_tournament SET placement = v_place
+       WHERE tournament_id = p_tournament AND alliance_name = v_side.side AND status = 'approved';
+    ELSE
+      UPDATE teams_in_tournament SET placement = v_place
+       WHERE tournament_id = p_tournament AND team_name = v_side.side AND status = 'approved';
+    END IF;
+  END LOOP;
+END $$;
+--> statement-breakpoint
+
 -- Organizer records a result: winner, then lineup points (+25 win, -15 loss, never below 0)
 CREATE OR REPLACE PROCEDURE sp_record_match_result(p_organizer varchar, p_match int, p_winner varchar)
 LANGUAGE plpgsql AS $$
@@ -200,6 +295,13 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM "match" m JOIN tournament t USING (tournament_id)
                   WHERE m.match_id = p_match AND t.organizer_name = p_organizer) THEN
     RAISE EXCEPTION '% does not organize match %', p_organizer, p_match;
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" WHERE match_id = p_match AND scheduled_time > localtimestamp) THEN
+    RAISE EXCEPTION 'Match % has not been played yet', p_match;
+  END IF;
+  IF (SELECT count(*) FROM players_in_match WHERE match_id = p_match)
+     <> (SELECT 2 * g.team_size FROM "match" m JOIN game g ON g.game_name = m.game WHERE m.match_id = p_match) THEN
+    RAISE EXCEPTION 'Both teams need a full lineup before a result can be recorded';
   END IF;
   UPDATE teams_in_match SET winner = p_winner
    WHERE match_id = p_match AND winner IS NULL AND p_winner IN (team1, team2);
@@ -232,6 +334,17 @@ BEGIN
   END IF;
   IF NOT p_uphold THEN
     RETURN;
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" m JOIN prizes_in_tournament pt USING (tournament_id)
+              WHERE m.match_id = p_match AND pt.status = 'distributed') THEN
+    RAISE EXCEPTION 'Prizes were already distributed; the result cannot be changed';
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" m
+               JOIN teams_in_match tm USING (match_id)
+               JOIN "match" later ON later.tournament_id = m.tournament_id AND later.round > m.round
+               JOIN teams_in_match x ON x.match_id = later.match_id
+              WHERE m.match_id = p_match AND (x.team1 IN (tm.team1, tm.team2) OR x.team2 IN (tm.team1, tm.team2))) THEN
+    RAISE EXCEPTION 'A later round was already drawn from this result';
   END IF;
 
   UPDATE teams_in_match SET winner = CASE WHEN winner = team1 THEN team2 ELSE team1 END
@@ -314,6 +427,12 @@ BEGIN
     RAISE EXCEPTION 'Prizes of tournament % were already distributed', p_tournament;
   END IF;
 
+  IF EXISTS (SELECT 1 FROM dispute d JOIN "match" m USING (match_id)
+              WHERE m.tournament_id = p_tournament AND d.status = 'pending') THEN
+    RAISE EXCEPTION 'Resolve every pending dispute before distributing prizes';
+  END IF;
+  CALL sp_calculate_standings(p_organizer, p_tournament);
+
   v_is_alliance := EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = p_tournament);
 
   IF v_is_alliance THEN
@@ -322,7 +441,10 @@ BEGIN
       RAISE EXCEPTION 'Final standings are not complete';
     END IF;
     UPDATE alliance a
-       SET points = a.points + CASE x.placement WHEN 1 THEN 50 WHEN 2 THEN 30 WHEN 3 THEN 15 ELSE 0 END
+       SET points = greatest(a.points + CASE
+             WHEN x.placement = 1 THEN 50 WHEN x.placement = 2 THEN 30 WHEN x.placement = 3 THEN 15
+             WHEN x.placement = 4 THEN 0
+             WHEN x.placement <= 8 THEN -15 WHEN x.placement <= 16 THEN -30 ELSE -50 END, 0)
       FROM alliances_in_tournament x
      WHERE x.tournament_id = p_tournament AND x.status = 'approved' AND a.alliance_name = x.alliance_name;
   ELSE
@@ -331,7 +453,10 @@ BEGIN
       RAISE EXCEPTION 'Final standings are not complete';
     END IF;
     UPDATE team t
-       SET points = t.points + CASE x.placement WHEN 1 THEN 50 WHEN 2 THEN 30 WHEN 3 THEN 15 ELSE 0 END
+       SET points = greatest(t.points + CASE
+             WHEN x.placement = 1 THEN 50 WHEN x.placement = 2 THEN 30 WHEN x.placement = 3 THEN 15
+             WHEN x.placement = 4 THEN 0
+             WHEN x.placement <= 8 THEN -15 WHEN x.placement <= 16 THEN -30 ELSE -50 END, 0)
       FROM teams_in_tournament x
      WHERE x.tournament_id = p_tournament AND x.status = 'approved' AND t.team_name = x.team_name;
   END IF;
@@ -515,4 +640,232 @@ BEGIN
      AND username IN (SELECT username FROM member WHERE team_name = v_team
                       UNION ALL SELECT username FROM leader WHERE team_name = v_team);
   INSERT INTO players_in_match (match_id, username) SELECT p_match, unnest(p_players);
+END $$;
+--> statement-breakpoint
+
+-- ---------- brackets ----------
+
+-- Standard seeding order for a bracket of p_size slots: size 8 gives 1,8,4,5,2,7,3,6
+CREATE OR REPLACE FUNCTION bracket_seed_order(p_size int) RETURNS int[] LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  v int[] := ARRAY[1];
+  n int[];
+  s int;
+BEGIN
+  WHILE cardinality(v) < p_size LOOP
+    n := '{}';
+    FOREACH s IN ARRAY v LOOP
+      n := n || s || (2 * cardinality(v) + 1 - s);
+    END LOOP;
+    v := n;
+  END LOOP;
+  RETURN v;
+END $$;
+--> statement-breakpoint
+
+-- Organizer creates the next knockout round from approved teams or alliances.
+-- Round 1 is seeded by points (highest meets lowest, top seeds get any byes).
+-- Matches start at p_start, one hour apart, with a free venue and a free referee of the game.
+-- Alliance pairings get one match per game; by default the strongest team takes the first game,
+-- and each alliance leader can change that with sp_choose_alliance_team.
+CREATE OR REPLACE PROCEDURE sp_generate_bracket(p_organizer varchar, p_tournament int, p_start timestamp, INOUT p_created int DEFAULT 0)
+LANGUAGE plpgsql AS $$
+DECLARE
+  t tournament%ROWTYPE;
+  v_alliance boolean;
+  v_sides text[];
+  v_games text[];
+  v_size int := 2;
+  v_stages int := 1;
+  v_round int;
+  v_order int[];
+  v_pairs text[] := '{}';   -- flat list: side a, side b, side a, side b ...
+  v_third text[] := '{}';
+  v_prev text[];
+  v_losers text[];
+  v_byes text[];
+  v_slots text[] := '{}';
+  v_time timestamp := p_start;
+  v_a text; v_b text; v_ta text; v_tb text; v_venue int; v_ref int; v_match int;
+  i int; g int; m int := 0; b int := 0;
+BEGIN
+  SELECT * INTO t FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+  END IF;
+  v_alliance := EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = p_tournament);
+  IF v_alliance THEN
+    SELECT array_agg(a.alliance_name::text ORDER BY a.points DESC, a.alliance_name) INTO v_sides
+      FROM alliances_in_tournament x JOIN alliance a USING (alliance_name)
+     WHERE x.tournament_id = p_tournament AND x.status = 'approved';
+    SELECT array_agg(game_name::text ORDER BY game_name) INTO v_games FROM games_in_alliance_tournament WHERE tournament_id = p_tournament;
+  ELSE
+    SELECT array_agg(te.team_name::text ORDER BY te.points DESC, te.team_name) INTO v_sides
+      FROM teams_in_tournament x JOIN team te USING (team_name)
+     WHERE x.tournament_id = p_tournament AND x.status = 'approved';
+    SELECT ARRAY[game_name::text] INTO v_games FROM team_tournament WHERE tournament_id = p_tournament;
+  END IF;
+  IF coalesce(cardinality(v_sides), 0) < 2 THEN
+    RAISE EXCEPTION 'At least two approved participants are needed';
+  END IF;
+  WHILE v_size < cardinality(v_sides) LOOP
+    v_size := v_size * 2;
+    v_stages := v_stages + 1;
+  END LOOP;
+  v_order := bracket_seed_order(v_size);
+  SELECT coalesce(max(round), 0) + 1 INTO v_round FROM "match" WHERE tournament_id = p_tournament;
+
+  IF v_round = 1 THEN
+    UPDATE tournament SET number_of_stages = v_stages WHERE tournament_id = p_tournament;
+    i := 1;
+    WHILE i < v_size LOOP
+      IF v_order[i] <= cardinality(v_sides) AND v_order[i + 1] <= cardinality(v_sides) THEN
+        v_pairs := v_pairs || v_sides[v_order[i]] || v_sides[v_order[i + 1]];
+      END IF;
+      i := i + 2;
+    END LOOP;
+  ELSE
+    IF v_round > v_stages THEN
+      RAISE EXCEPTION 'The bracket is complete';
+    END IF;
+    IF EXISTS (SELECT 1 FROM "match" mt JOIN teams_in_match tm USING (match_id)
+                WHERE mt.tournament_id = p_tournament AND tm.winner IS NULL) THEN
+      RAISE EXCEPTION 'Record every result of the previous round first';
+    END IF;
+    -- winners and losers of the previous round, in the order its matches were created
+    WITH sides AS (
+      SELECT mt.match_id,
+             CASE WHEN v_alliance THEN a.alliance_name ELSE a.team_name END::text AS side,
+             CASE WHEN v_alliance THEN o.alliance_name ELSE o.team_name END::text AS opponent,
+             (tm.winner = a.team_name)::int AS won
+        FROM "match" mt
+        JOIN teams_in_match tm USING (match_id)
+        JOIN team a ON a.team_name IN (tm.team1, tm.team2)
+        JOIN team o ON o.team_name IN (tm.team1, tm.team2) AND o.team_name <> a.team_name
+       WHERE mt.tournament_id = p_tournament AND mt.round = v_round - 1),
+    pairing AS (
+      SELECT least(side, opponent) AS x, greatest(side, opponent) AS y, min(match_id) AS first_match,
+             sum(won) FILTER (WHERE side < opponent) AS x_wins, sum(won) FILTER (WHERE side > opponent) AS y_wins
+        FROM sides GROUP BY 1, 2)
+    SELECT array_agg(CASE WHEN x_wins > y_wins THEN x ELSE y END ORDER BY first_match),
+           array_agg(CASE WHEN x_wins > y_wins THEN y ELSE x END ORDER BY first_match)
+      INTO v_prev, v_losers FROM pairing;
+
+    IF v_round = 2 THEN
+      -- put the teams that had a bye back into their slots
+      SELECT array_agg(s ORDER BY n) INTO v_byes FROM unnest(v_sides) WITH ORDINALITY u(s, n)
+       WHERE NOT (s = ANY (v_prev) OR s = ANY (v_losers));
+      i := 1;
+      WHILE i < v_size LOOP
+        IF v_order[i] <= cardinality(v_sides) AND v_order[i + 1] <= cardinality(v_sides) THEN
+          m := m + 1;
+          v_slots := v_slots || v_prev[m];
+        ELSE
+          -- the n-th best seed with a bye is the n-th best of the teams that did not play
+          b := least(v_order[i], v_order[i + 1]);
+          v_slots := v_slots || v_byes[b];
+        END IF;
+        i := i + 2;
+      END LOOP;
+    ELSE
+      v_slots := v_prev;
+    END IF;
+    v_pairs := v_slots;
+    IF v_round = v_stages AND cardinality(v_losers) = 2 THEN
+      v_third := v_losers;
+    END IF;
+  END IF;
+
+  v_pairs := v_third || v_pairs;   -- the third-place match is played before the final
+  i := 1;
+  WHILE i < cardinality(v_pairs) LOOP
+    v_a := v_pairs[i];
+    v_b := v_pairs[i + 1];
+    FOR g IN 1 .. cardinality(v_games) LOOP
+      IF v_alliance THEN
+        SELECT team_name INTO v_ta FROM team WHERE alliance_name = v_a AND alliance_status = 'accepted'
+         ORDER BY points DESC, team_name OFFSET g - 1 LIMIT 1;
+        SELECT team_name INTO v_tb FROM team WHERE alliance_name = v_b AND alliance_status = 'accepted'
+         ORDER BY points DESC, team_name OFFSET g - 1 LIMIT 1;
+        IF v_ta IS NULL OR v_tb IS NULL THEN
+          RAISE EXCEPTION 'Each alliance needs at least % teams', cardinality(v_games);
+        END IF;
+      ELSE
+        v_ta := v_a;
+        v_tb := v_b;
+      END IF;
+
+      SELECT venue_id INTO v_venue FROM venue v
+       WHERE v.country IN (t.country, 'Online')
+         AND (v.country = 'Online' OR NOT EXISTS (SELECT 1 FROM "match" o WHERE o.venue_id = v.venue_id
+                AND o.scheduled_time > v_time - interval '1 hour' AND o.scheduled_time < v_time + interval '1 hour'))
+       ORDER BY (v.country = 'Online'), v.venue_id LIMIT 1;
+      SELECT referee_id INTO v_ref FROM referee r
+       WHERE r.game = v_games[g]
+         AND NOT EXISTS (SELECT 1 FROM "match" o WHERE o.referee_id = r.referee_id
+                AND o.scheduled_time > v_time - interval '1 hour' AND o.scheduled_time < v_time + interval '1 hour')
+       ORDER BY r.certification_level DESC, r.referee_id LIMIT 1;
+      IF v_venue IS NULL OR v_ref IS NULL THEN
+        RAISE EXCEPTION 'No free venue or % referee at %', v_games[g], v_time;
+      END IF;
+
+      INSERT INTO "match" (match_name, scheduled_time, round, tournament_id, venue_id, referee_id, game)
+      VALUES (left(t.tournament_name, 90) || ' - Round ' || v_round ||
+                CASE WHEN i = 1 AND cardinality(v_third) > 0 THEN ' third place' ELSE '' END || ' - ' || left(v_games[g], 40),
+              v_time, v_round, p_tournament, v_venue, v_ref, v_games[g])
+      RETURNING match_id INTO v_match;
+      INSERT INTO teams_in_match (match_id, team1, team2) VALUES (v_match, v_ta, v_tb);
+      v_time := v_time + interval '1 hour';
+      p_created := p_created + 1;
+    END LOOP;
+    i := i + 2;
+  END LOOP;
+END $$;
+--> statement-breakpoint
+
+-- Alliance leader picks which of their teams plays a game. If that team already has another game
+-- of the same pairing, the two games swap teams.
+CREATE OR REPLACE PROCEDURE sp_choose_alliance_team(p_leader varchar, p_match int, p_team varchar)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_alliance varchar;
+  v_old varchar;
+  m "match"%ROWTYPE;
+  v_other int;
+BEGIN
+  SELECT a.alliance_name INTO v_alliance FROM alliance a JOIN leader l ON l.team_name = a.leading_team
+   WHERE l.username = p_leader;
+  SELECT * INTO m FROM "match" WHERE match_id = p_match;
+  SELECT te.team_name INTO v_old FROM teams_in_match tm JOIN team te ON te.team_name IN (tm.team1, tm.team2)
+   WHERE tm.match_id = p_match AND te.alliance_name = v_alliance AND tm.winner IS NULL;
+  IF v_old IS NULL OR m.scheduled_time <= localtimestamp
+     OR NOT EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = m.tournament_id) THEN
+    RAISE EXCEPTION '% has no upcoming alliance match %', p_leader, p_match;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM team WHERE team_name = p_team AND alliance_name = v_alliance AND alliance_status = 'accepted') THEN
+    RAISE EXCEPTION '% is not a team of %', p_team, v_alliance;
+  END IF;
+  IF p_team = v_old THEN
+    RETURN;
+  END IF;
+
+  SELECT o.match_id INTO v_other FROM "match" o JOIN teams_in_match x USING (match_id)
+   WHERE o.tournament_id = m.tournament_id AND o.round = m.round AND p_team IN (x.team1, x.team2);
+  IF v_other IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM "match" o JOIN teams_in_match x USING (match_id)
+                WHERE o.match_id = v_other AND (x.winner IS NOT NULL OR o.scheduled_time <= localtimestamp)) THEN
+      RAISE EXCEPTION '% has already played its game in this round', p_team;
+    END IF;
+    UPDATE teams_in_match SET team1 = CASE WHEN team1 = p_team THEN v_old ELSE team1 END,
+                              team2 = CASE WHEN team2 = p_team THEN v_old ELSE team2 END
+     WHERE match_id = v_other;
+  END IF;
+  UPDATE teams_in_match SET team1 = CASE WHEN team1 = v_old THEN p_team ELSE team1 END,
+                            team2 = CASE WHEN team2 = v_old THEN p_team ELSE team2 END
+   WHERE match_id = p_match;
+  -- lineups of teams that moved no longer apply
+  DELETE FROM players_in_match pm
+   WHERE pm.match_id IN (p_match, v_other)
+     AND pm.username IN (SELECT username FROM member WHERE team_name IN (v_old, p_team)
+                         UNION ALL SELECT username FROM leader WHERE team_name IN (v_old, p_team));
 END $$;

@@ -117,7 +117,7 @@ await ok("leader accepts", "/leader/join-requests/decision", { player: mate, app
 await ok("create alliance", "/leader/alliances", { alliance: `Alliance ${stamp}` }, leadToken);
 const base = { startDate: "2999-01-01", endDate: "2999-01-03", stages: 1, country: "Egypt", minimumRank: 1, sponsorId: 1, prizes: [{ type: "Cash", amount: 300 }, { type: "Physical", description: "Headsets" }] };
 const tt = await ok("create team tournament", "/organizer/tournaments", { ...base, name: "T", games: ["Valorant"] }, orgMena);
-const at = await ok("create alliance tournament", "/organizer/tournaments", { ...base, name: "A", games: ["Valorant", "Dota 2"] }, orgMena);
+const at = await ok("create alliance tournament", "/organizer/tournaments", { ...base, name: "A", games: ["Valorant", "Dota 2", "Counter-Strike 2"] }, orgMena);
 await bad("tournament without prizes", "/organizer/tournaments", { ...base, name: "N", games: ["Valorant"], prizes: [] }, orgMena);
 const quali = { type: "Qualification", description: "Spot in T" };
 const subT = { ...base, name: "Q", games: ["Valorant"], startDate: "2998-01-01", endDate: "2998-01-02", prizes: [quali] };
@@ -149,7 +149,7 @@ await ok("request alliance", "/leader/alliance-requests", { alliance }, otherTok
 await bad("requester cannot approve itself", "/leader/alliance-requests/decision", { team: team2, approve: true }, otherToken);
 await ok("alliance leader approves", "/leader/alliance-requests/decision", { team: team2, approve: true }, leadToken);
 await bad("founding team cannot be removed", "/leader/alliance-teams/remove", { team }, leadToken);
-await ok("team leaves alliance", "/leader/alliance-teams/remove", { team: team2 }, otherToken);
+await bad("cannot leave an alliance that is in a tournament", "/leader/alliance-teams/remove", { team: team2 }, otherToken);
 
 const sides = [[lead, leadToken, [mate]], [other, otherToken, []]];
 for (const [i, side] of sides.entries()) {
@@ -180,12 +180,39 @@ for (const [i, [, token, , lineup]] of sides.entries()) {
   await ok("set lineup " + i, "/leader/lineups", { matchId: match.matchId, players: lineup }, token);
 }
 await ok("replace lineup", "/leader/lineups", { matchId: match.matchId, players: sides[0][3] }, leadToken);
-await ok("record result", "/organizer/match-results", { matchId: match.matchId, winner: team }, orgMena);
-await ok("loser disputes", "/leader/disputes", { matchId: match.matchId, description: "desync" }, otherToken);
-await ok("hand over leadership after a dispute", "/leader/transfer", { player: sides[1][3][1] }, otherToken);
-await ok("old leader can now leave", "/player/team/leave", {}, otherToken);
-await ok("overturn result", "/organizer/disputes/decision", { matchId: match.matchId, leader: sides[1][3][1], uphold: true }, orgMena);
-await ok("leader removes a member", "/leader/members/remove", { player: mate }, leadToken);
+await bad("result of an unplayed match", "/organizer/match-results", { matchId: match.matchId, winner: team }, orgMena);
+await ok("hand over leadership", "/leader/transfer", { player: sides[1][3][1] }, otherToken);
+await bad("cannot leave while the team is in a tournament", "/player/team/leave", {}, otherToken);
+// seeded match 29 has been played (Sphinx Esports vs Red Sea Raiders) but has no result yet
+const loser = await login("Laila_Farouk", "Password123!");
+await ok("record result", "/organizer/match-results", { matchId: 29, winner: "Sphinx Esports" }, orgMena);
+await ok("loser disputes", "/leader/disputes", { matchId: 29, description: "desync" }, loser);
+await ok("overturn result", "/organizer/disputes/decision", { matchId: 29, leader: "Laila_Farouk", uphold: true }, orgMena);
+await bad("standings with unplayed matches", "/organizer/standings", { tournamentId: rl.tournamentId }, orgMena);
+await bad("standings are final after prizes", "/organizer/standings", { tournamentId: 1 }, orgMena);
+// brackets, lineup alerts and admin management
+await ok("approve own team", "/organizer/registrations/decision", { tournamentId: tt.tournamentId, participant: team, approve: true }, orgMena);
+await ok("second team registers", "/leader/registrations", { tournamentId: tt.tournamentId }, await login(sides[1][3][1], "Passw0rd!1"));
+await ok("approve second team", "/organizer/registrations/decision", { tournamentId: tt.tournamentId, participant: team2, approve: true }, orgMena);
+await ok("generate bracket", "/organizer/brackets", { tournamentId: tt.tournamentId, start: "2999-01-01T10:00:00" }, orgMena);
+await bad("bracket needs two participants", "/organizer/brackets", { tournamentId: at.tournamentId, start: "2999-01-01T20:00:00" }, orgMena);
+const short = await req("GET", "/leader/short-lineups", null, leadToken);
+check("leader sees short lineups", short.status === 200 && Array.isArray(short.body), JSON.stringify(short));
+await ok("admin adds venue", "/admin/venues", { venue_name: "V" + stamp, country: "Egypt", city: "Cairo", street: "S" }, admin);
+const venues = (await req("GET", "/admin/venues", null, admin)).body;
+const vid = venues.find((v) => v.venue_name === "V" + stamp).venue_id;
+check("admin edits venue", (await req("PUT", "/admin/venues/" + vid, { city: "Giza" }, admin)).body.city === "Giza");
+check("admin removes venue", (await req("DELETE", "/admin/venues/" + vid, null, admin)).status === 200);
+check("venue in use is kept", (await req("DELETE", "/admin/venues/1", null, admin)).status === 409);
+check("player cannot manage venues", (await req("GET", "/admin/venues", null, leadToken)).status === 403);
+check("admin lists users", (await req("GET", "/admin/users", null, admin)).body.length > 100);
+check("admin deletes a new account", (await req("DELETE", "/admin/users/o" + stamp, null, admin)).status === 200);
+await bad("cannot remove a member during a tournament", "/leader/members/remove", { player: mate }, leadToken);
+const idle = `idle_${stamp}`, idleToken = await signIn(idle), guest = `guest_${stamp}`, guestToken = await signIn(guest);
+await ok("team without tournaments", "/player/teams", { team: "Idle " + stamp }, idleToken);
+await req("POST", "/player/join-requests", { team: "Idle " + stamp }, guestToken);
+await req("POST", "/leader/join-requests/decision", { player: guest, approve: true }, idleToken);
+await ok("member of an idle team can leave", "/player/team/leave", {}, guestToken);
 await bad("leader cannot just leave", "/player/team/leave", {}, leadToken);
 
 console.log(failed ? `\n${failed} FAILED` : "\nAll checks passed");

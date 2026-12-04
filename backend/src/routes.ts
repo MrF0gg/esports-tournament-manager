@@ -64,6 +64,11 @@ router.post("/organizer/registrations/decision", requireAuth("organizer"), call(
     [currentUser(req).username, b.tournamentId, b.participant, b.approve]);
 }));
 
+// publishes standings without paying out; distribute-prizes does this itself too
+router.post("/organizer/standings", requireAuth("organizer"), call(async (b, req) => {
+  await pool.query("CALL sp_calculate_standings($1, $2)", [currentUser(req).username, b.tournamentId]);
+}));
+
 router.post("/organizer/distribute-prizes", requireAuth("organizer"), call(async (b, req) => {
   await pool.query("CALL sp_distribute_prizes($1, $2)", [currentUser(req).username, b.tournamentId]);
 }));
@@ -98,6 +103,19 @@ router.post("/organizer/matches", requireAuth("organizer"), call(async (b, req) 
     [currentUser(req).username, b.tournamentId, b.name, b.time, b.round, b.venueId, b.refereeId, b.game, b.team1, b.team2]);
   return { matchId: r.rows[0].p_match };
 }));
+
+router.post("/organizer/brackets", requireAuth("organizer"), call(async (b, req) => {
+  const r = await pool.query("CALL sp_generate_bracket($1, $2, $3, NULL::int)", [currentUser(req).username, b.tournamentId, b.start]);
+  return { matchesCreated: r.rows[0].p_created };
+}));
+procedureRoute("/leader/alliance-matches/team", "player", "sp_choose_alliance_team", ["matchId", "team"]);
+
+// upcoming matches where the leader's team lacks players (for example after a ban)
+router.get("/leader/short-lineups", requireAuth("player"), async (req, res) => {
+  const { rows } = await pool.query("SELECT * FROM vw_short_lineups WHERE leader_name = $1 ORDER BY scheduled_time",
+    [currentUser(req).username]);
+  res.json(rows);
+});
 
 router.post("/organizer/tournaments", requireAuth("organizer"), call(async (b, req) => {
   const r = await pool.query("CALL sp_create_tournament($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULL::int)",

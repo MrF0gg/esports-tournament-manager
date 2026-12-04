@@ -56,6 +56,9 @@ authRouter.post("/auth/login", async (req, res) => {
   if (!rows[0] || !(await bcrypt.compare(String(password ?? ""), rows[0].password))) {
     return res.status(401).json({ error: "Invalid username or password" });
   }
+  // keep the stored flag in step with the ban periods (a ban may have ended or started)
+  await pool.query(`UPDATE users SET banned = EXISTS (SELECT 1 FROM banned_users b
+    WHERE b.username = users.username AND now() BETWEEN b.start_date AND b.end_date) WHERE username = $1`, [username]);
   const ban = await pool.query(
     "SELECT end_date FROM banned_users WHERE username = $1 AND now() BETWEEN start_date AND end_date", [username]);
   if (ban.rows[0]) return res.status(403).json({ error: `Account banned until ${ban.rows[0].end_date.toISOString()}` });
