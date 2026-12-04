@@ -108,6 +108,13 @@ BEGIN
               WHERE m.match_id = p_match AND pt.status = 'distributed') THEN
     RAISE EXCEPTION 'Prizes were already distributed; results are final';
   END IF;
+  -- a result can only be overturned while the rounds drawn from it are unplayed
+  IF EXISTS (SELECT 1 FROM "match" m
+               JOIN "match" later ON later.tournament_id = m.tournament_id AND later.round > m.round
+               JOIN teams_in_match x ON x.match_id = later.match_id
+              WHERE m.match_id = p_match AND x.winner IS NOT NULL) THEN
+    RAISE EXCEPTION 'A later round has already been played; this result can no longer be disputed';
+  END IF;
   IF coalesce(btrim(p_description), '') = '' THEN
     RAISE EXCEPTION 'A description is required';
   END IF;
@@ -359,6 +366,13 @@ BEGIN
   IF (SELECT count(*) FROM players_in_match WHERE match_id = p_match)
      <> (SELECT 2 * g.team_size FROM "match" m JOIN game g ON g.game_name = m.game WHERE m.match_id = p_match) THEN
     RAISE EXCEPTION 'Both teams need a full lineup before a result can be recorded';
+  END IF;
+  -- a pending dispute on an earlier round could still change who plays here
+  IF EXISTS (SELECT 1 FROM "match" m
+               JOIN "match" earlier ON earlier.tournament_id = m.tournament_id AND earlier.round < m.round
+               JOIN dispute d ON d.match_id = earlier.match_id AND d.status = 'pending'
+              WHERE m.match_id = p_match) THEN
+    RAISE EXCEPTION 'Decide the pending disputes of earlier rounds first';
   END IF;
   UPDATE teams_in_match SET winner = p_winner
    WHERE match_id = p_match AND winner IS NULL AND p_winner IN (team1, team2);

@@ -11,8 +11,14 @@ export const tournamentRouter = Router();
 export const tournamentSelect = `
   SELECT t.tournament_id AS "id", t.tournament_id AS "tournamentId", t.tournament_name AS "tournamentName",
          t.start_date AS "startDate", t.end_date AS "endDate", t.number_of_stages AS "numberOfStages", t.country,
-         CASE WHEN t.start_date > current_date THEN 'upcoming'
-              WHEN t.end_date < current_date THEN 'finished' ELSE 'ongoing' END AS "status",
+         -- completed once its prizes are distributed; ongoing from the start date or the first played match
+         CASE WHEN EXISTS (SELECT 1 FROM prizes_in_tournament pt WHERE pt.tournament_id = t.tournament_id AND pt.status = 'distributed')
+                THEN 'completed'
+              WHEN t.start_date > current_date AND NOT EXISTS (
+                     SELECT 1 FROM "match" m JOIN teams_in_match tm ON tm.match_id = m.match_id
+                      WHERE m.tournament_id = t.tournament_id AND (tm.winner IS NOT NULL OR m.completed))
+                THEN 'upcoming'
+              ELSE 'ongoing' END AS "status",
          t.minimum_rank AS "minimumRank", r.rank_name AS "minimumRankName",
          t.sponsor_id AS "sponsorId", s.sponsor_name AS "sponsorName",
          t.organizer_name AS "organizerName", o.organization_name AS "organizationName",

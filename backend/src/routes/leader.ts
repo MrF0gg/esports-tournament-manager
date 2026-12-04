@@ -87,7 +87,13 @@ leaderRouter.get("/leader/matches", leader, handle(async (req, res) => list(req,
                 WHERE pm.match_id = x."id" AND pm.username IN (
                   SELECT username FROM leader WHERE team_name = $1
                   UNION ALL SELECT username FROM member WHERE team_name = $1 AND status = 'accepted')
-                ORDER BY 1) AS "lineup"
+                ORDER BY 1) AS "lineup",
+         -- a result can be disputed until a later round is played or the prizes are distributed
+         (x.winner IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM "match" later JOIN teams_in_match lt ON lt.match_id = later.match_id
+                           WHERE later.tournament_id = x."tournamentId" AND later.round > x.round AND lt.winner IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM prizes_in_tournament pt
+                           WHERE pt.tournament_id = x."tournamentId" AND pt.status = 'distributed')) AS "canDispute"
     FROM (${matchSelect}) AS x JOIN game g ON g.game_name = x.game
    WHERE $1 IN (x.team1, x.team2)`,
   ["scheduledTime", "status", "tournamentName", "game"], "scheduledTime", [await ledTeam(currentUser(req).username)])));

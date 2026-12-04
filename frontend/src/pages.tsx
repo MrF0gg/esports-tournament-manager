@@ -23,7 +23,7 @@ export function Tournaments() {
       <ListTable resource="tournaments"
         filters={[
           { field: "tournamentName", label: "Name", contains: true },
-          { field: "status", label: "Status", options: ["upcoming", "ongoing", "finished"] },
+          { field: "status", label: "Status", options: ["upcoming", "ongoing", "completed"] },
           { field: "type", label: "Type", options: ["team", "alliance"] },
           { field: "games", label: "Game", contains: true },
           { field: "country", label: "Country", contains: true },

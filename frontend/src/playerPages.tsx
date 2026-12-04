@@ -154,13 +154,13 @@ function TeamLeaderSections({ team, leadsAlliance, pendingAlliance, run }: {
         <>
           {/* a match can be disputed once */}
           <Get path="/leader/matches?status=played&_end=200&_sort=scheduledTime&_order=desc">{(matches) => {
-            const open = matches.filter((m: any) => !disputes.some((d: any) => d.matchId === m.id));
+            const open = matches.filter((m: any) => m.canDispute && !disputes.some((d: any) => d.matchId === m.id));
             return open.length ? (
               <Form fields={[
                 { name: "matchId", label: "Match", options: open.map((m: any) => ({ value: m.id, label: `${m.matchName} (winner ${m.winner})` })) },
                 { name: "description", label: "Why" },
               ]} submit="File dispute" onSubmit={(v) => run("POST", "/leader/disputes", { ...v, matchId: Number(v.matchId) })} />
-            ) : <p><i>No played matches left to dispute.</i></p>;
+            ) : <p><i>No results left to dispute. A result can be disputed until the next round is played or the prizes are distributed.</i></p>;
           }}</Get>
           <Table rows={disputes} columns={[
             { key: "matchName", title: "Match" }, { key: "date", title: "Filed", render: (r) => when(r.date) },

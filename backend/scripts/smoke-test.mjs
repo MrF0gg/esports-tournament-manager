@@ -358,8 +358,8 @@ r = await get("/leaderboards/players?_end=5");
 check("leaderboard is ordered by position", r.body.length === 5 && r.body[0].position === 1 &&
   r.body.every((x, i, all) => !i || all[i - 1].points >= x.points), JSON.stringify(r.body));
 
-r = await get("/tournaments?status=finished");
-check("tournament status filter", r.body.length > 0 && r.body.every((t) => t.status === "finished"));
+r = await get("/tournaments?status=completed");
+check("tournament status filter", r.body.length > 0 && r.body.every((t) => t.status === "completed"));
 r = await get("/tournaments/1");
 check("tournament details", r.status === 200 && r.body.tournamentName && r.body.prizes.length > 0 && Array.isArray(r.body.qualifiers), JSON.stringify(r.body));
 r = await get("/tournaments/" + mt.tournamentId);
@@ -561,6 +561,8 @@ check("round 1 has 2 upcoming matches", round.length === 2 && round.every((m) =>
 await bad("complete a round without lineups", "/organizer/complete-round", complete, orgMena);
 await bad("complete someone else's round", "/organizer/complete-round", complete, orgEuro, 403);
 await bad("a player cannot complete a round", "/organizer/complete-round", complete, leadToken, 403);
+const tStatus = async () => (await req("GET", `/tournaments/${full.tournamentId}`)).body.status;
+check("drawn but unplayed tournament is upcoming", (await tStatus()) === "upcoming");
 await lineups(round);
 r = await req("POST", "/organizer/complete-round", complete, orgMena);
 check("complete round 1", r.status === 200 && r.body.matchesCompleted === 2, JSON.stringify(r));
@@ -570,14 +572,37 @@ check("completed matches await their result", round.every((m) => m.status === "a
 await bad("lineup of a completed match is fixed", "/leader/lineups", { matchId: round[0].id, players: crew.get(round[0].team1)[1] }, crew.get(round[0].team1)[0]);
 await status("venue of a completed match is fixed", "PUT", `/organizer/matches/${round[0].id}`, orgMena, 409, { venueId: 6 });
 for (const m of round) await ok("record round 1 result", "/organizer/match-results", { matchId: m.id, winner: m.team1 }, orgMena);
+check("a tournament with results is ongoing", (await tStatus()) === "ongoing");
+const round1 = round;
+const loserOf = (m) => crew.get(m.team2)[0];   // team1 won both round 1 matches
+const meName = async (token) => (await req("GET", "/me", null, token)).body.username;
+// a round 1 loser disputes before round 2 is played: allowed, and round 2 results wait for the decision
+r = await req("GET", "/leader/matches?status=played", null, loserOf(round1[0]));
+check("the loser can dispute while the next round is unplayed", r.body.find((m) => m.id === round1[0].id)?.canDispute === true, JSON.stringify(r.body).slice(0, 300));
+await ok("dispute before the next round is played", "/leader/disputes", { matchId: round1[0].id, description: "lag" }, loserOf(round1[0]));
 round = await roundOf(2);
 check("final and third-place match drawn", round.length === 2 && round.every((m) => m.status === "upcoming"), JSON.stringify(round));
 await lineups(round);
 r = await req("POST", "/organizer/complete-round", complete, orgMena);
 check("complete round 2", r.status === 200 && r.body.matchesCompleted === 2, JSON.stringify(r));
+r = await req("POST", "/organizer/match-results", { matchId: round[0].id, winner: round[0].team2 }, orgMena);
+check("a later result waits for pending disputes", r.status === 409 && /pending disputes/.test(r.body.error), JSON.stringify(r));
+await ok("reject the dispute", "/organizer/disputes/decision",
+  { leader: await meName(loserOf(round1[0])), matchId: round1[0].id, uphold: false }, orgMena);
 for (const m of round) await ok("record round 2 result", "/organizer/match-results", { matchId: m.id, winner: m.team2 }, orgMena);
+// round 2 is played: round 1 results can no longer be disputed
+await bad("no dispute once a later round is played", "/leader/disputes", { matchId: round1[1].id, description: "late" }, loserOf(round1[1]));
+r = await req("GET", "/leader/matches?status=played", null, loserOf(round1[1]));
+check("the dispute form leaves that match out", r.body.find((m) => m.id === round1[1].id)?.canDispute === false, JSON.stringify(r.body).slice(0, 300));
+await ok("dispute about the final is still allowed", "/leader/disputes", { matchId: round[1].id, description: "desync" }, crew.get(round[1].team1)[0]);
+await bad("prizes wait for pending disputes", "/organizer/distribute-prizes", complete, orgMena);
+await ok("reject the final's dispute", "/organizer/disputes/decision",
+  { leader: await meName(crew.get(round[1].team1)[0]), matchId: round[1].id, uphold: false }, orgMena);
+check("not completed before the prizes", (await tStatus()) === "ongoing");
 await ok("standings of the finished tournament", "/organizer/standings", complete, orgMena);
 await ok("prizes of the finished tournament", "/organizer/distribute-prizes", complete, orgMena);
+check("completed once the prizes are distributed", (await tStatus()) === "completed");
+await bad("no dispute after the prizes", "/leader/disputes", { matchId: round[0].id, description: "x" }, crew.get(round[0].team1)[0]);
 body = (await req("GET", `/tournaments/${full.tournamentId}/standings`)).body;
 check("all 4 teams placed", body.map((x) => x.placement).sort().join() === "1,2,3,4", JSON.stringify(body));
 await bad("nothing left to complete", "/organizer/complete-round", complete, orgMena);

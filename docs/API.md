@@ -98,6 +98,13 @@ recording the last result of a round draws the next. Round 1 is on the start dat
 12:00 UTC. A free venue and referee are filled in, and the organizer can change them. Upholding a dispute redraws later
 rounds if none of their matches has a result. Dates cannot change once matches exist.
 
+**Tournament status.** `upcoming` until the start date or the first played match, then `ongoing`, and `completed`
+once the prizes are distributed.
+
+**Disputes.** A result can be disputed until a match of a later round has a result or the prizes are distributed.
+While a dispute on an earlier round is pending, later results cannot be recorded and prizes cannot be distributed,
+so a dispute can always still be upheld.
+
 **Registrations close by themselves.** When round 1 is drawn, registrations still pending are rejected. Once the start
 date arrives, pending registrations are rejected too (the API checks at start-up and every hour), and approving one
 returns 409.
