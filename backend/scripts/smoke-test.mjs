@@ -125,6 +125,10 @@ await ok("sub tournament with qualification prize", "/organizer/tournaments", { 
 await bad("qualification without a main tournament", "/organizer/tournaments", subT, orgMena);
 await bad("qualification below the qualifying place", "/organizer/tournaments",
   { ...subT, prizes: [{ type: "Cash", amount: 1 }, quali], mainTournamentId: tt.tournamentId, minPlacement: 1 }, orgMena);
+await ok("qualification for 1st with cash for 2nd", "/organizer/tournaments",
+  { ...subT, prizes: [quali, { type: "Cash", amount: 1 }], mainTournamentId: tt.tournamentId, minPlacement: 1 }, orgMena);
+await bad("2nd qualifies but 1st does not", "/organizer/tournaments",
+  { ...subT, prizes: [{ type: "Cash", amount: 1 }, quali], mainTournamentId: tt.tournamentId, minPlacement: 2 }, orgMena);
 await bad("physical prize with an amount", "/organizer/tournaments",
   { ...base, name: "X", games: ["Valorant"], prizes: [{ type: "Physical", amount: 5, description: "x" }] }, orgMena);
 await ok("register team", "/leader/registrations", { tournamentId: tt.tournamentId }, leadToken);

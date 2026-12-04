@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { db, pool } from "./index.js";
 import * as s from "./schema.js";
@@ -235,10 +235,10 @@ async function main() {
   await db.insert(s.tournamentPrerequisites).values({
     subTournament: all[0].tournamentId, mainTournament: all[1].tournamentId, minPlacement: 3,
   });
-  // Cairo Open's third prize is the qualification itself (allowed because of the link above)
+  // Cairo Open's top three all win the qualification (a qualified place requires all higher ones to be too)
   await db.update(s.prizes)
     .set({ type: "Qualification", amount: null, description: "Qualification to the Nile League Championship" })
-    .where(sql`${s.prizes.prizeId} = ${prizes[2].prizeId}`);
+    .where(inArray(s.prizes.prizeId, [0, 1, 2].map((i) => prizes[i].prizeId)));
 
   for (const dp of disputes) {
     await db.insert(s.disputes).values({
