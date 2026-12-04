@@ -261,5 +261,31 @@ const guesses = [];
 for (let i = 0; i < 6; i++) guesses.push((await req("POST", "/auth/login", { username: "guess" + stamp, password: "wrong" })).status);
 check("sixth wrong login -> 429", guesses.join() === "401,401,401,401,401,429", guesses.join());
 
+// profile
+r = await req("GET", "/me");
+check("profile without token -> 401", r.status === 401);
+r = await req("GET", "/me", null, leadToken);
+check("team and alliance leader profile", r.status === 200 && r.body.role === "player" && r.body.team?.name === team &&
+  r.body.isTeamLeader && r.body.isAllianceLeader && r.body.alliance?.name === alliance && r.body.rankName && !("password" in r.body), JSON.stringify(r));
+r = await req("GET", "/me", null, mateToken);
+check("member profile", r.body.team?.status === "accepted" && !r.body.isTeamLeader && !r.body.isAllianceLeader, JSON.stringify(r));
+r = await req("GET", "/me", null, guestToken);
+check("player without a team", r.status === 200 && r.body.team === null && r.body.alliance === null, JSON.stringify(r));
+r = await req("GET", "/me", null, orgMena);
+check("organizer profile", r.body.organizationName && !("points" in r.body), JSON.stringify(r));
+r = await req("GET", "/me", null, admin);
+check("admin profile", r.body.role === "admin" && r.body.appointedDate, JSON.stringify(r));
+r = await req("PUT", "/me", { email: `new_${stamp}@x.com` }, guestToken);
+check("change own email", r.status === 200 && r.body.email === `new_${stamp}@x.com`, JSON.stringify(r));
+r = await req("PATCH", "/me", { email: `new_${stamp}@x.com` }, mateToken);
+check("email already taken -> 409", r.status === 409, JSON.stringify(r));
+check("bad email -> 400", (await req("PUT", "/me", { email: "nope" }, guestToken)).status === 400);
+check("nothing to change -> 400", (await req("PUT", "/me", { username: "hack" }, guestToken)).status === 400);
+check("player cannot set organization name -> 400", (await req("PUT", "/me", { organizationName: "X" }, guestToken)).status === 400);
+const before = (await req("GET", "/me", null, orgEuro)).body.organizationName;
+r = await req("PUT", "/me", { organizationName: "Renamed Org" }, orgEuro);
+check("organizer renames organization", r.body.organizationName === "Renamed Org", JSON.stringify(r));
+await req("PUT", "/me", { organizationName: before }, orgEuro);
+
 console.log(failed ? `\n${failed} FAILED` : "\nAll checks passed");
 process.exit(failed ? 1 : 0);

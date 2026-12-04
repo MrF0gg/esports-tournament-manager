@@ -32,8 +32,8 @@ Tokens only carry `admin`, `organizer` or `player`. Leader and alliance-leader c
 | [x] | `POST /auth/signup` | Public | Player or organizer |
 | [x] | `POST /auth/login` | Public | Refuses banned users |
 | [x] | `POST /auth/change-password` | Any | `sp_change_password` |
-| [ ] | `GET /me` | Any | Role, team, leader / alliance-leader flags, points, rank, ban |
-| [ ] | `PUT /me` | Any | Email; organization name for organizers |
+| [x] | `GET /me` | Any | Role; players: team, alliance, leader flags, points, rank; organizers: organization name (banned users are refused) |
+| [x] | `PUT /me` (or `PATCH`) | Any | Email; organization name for organizers |
 
 Log out needs no route: the frontend discards the token.
 
