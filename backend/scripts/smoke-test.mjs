@@ -46,13 +46,29 @@ r = await req("POST", "/auth/change-password", { currentPassword: "Passw0rd!1", 
 check("change password without token -> 401", r.status === 401);
 r = await req("POST", "/auth/change-password", { currentPassword: "bad", newPassword: "NewPassw0rd!2" }, userToken);
 check("change password wrong current -> 400", r.status === 400);
+r = await req("POST", "/auth/change-password", { newPassword: "NewPassw0rd!2" }, userToken);
+check("change password without current -> 400", r.status === 400 && /currentPassword is required/.test(r.body.error), JSON.stringify(r));
 r = await req("POST", "/auth/change-password", { currentPassword: "Passw0rd!1", newPassword: "NewPassw0rd!2" }, userToken);
-check("change password ok -> 200", r.status === 200, JSON.stringify(r));
+check("change password ok -> 200 with a new token", r.status === 200 && r.body.token, JSON.stringify(r));
+check("old token ends after a password change", (await req("GET", "/me", null, userToken)).status === 401);
+check("new token works", (await req("GET", "/me", null, r.body.token)).status === 200);
 check("old password no longer works", (await req("POST", "/auth/login", { username: u, password: "Passw0rd!1" })).status === 401);
-check("new password works", (await req("POST", "/auth/login", { username: u, password: "NewPassw0rd!2" })).status === 200);
+r = await req("POST", "/auth/login", { username: u, password: "NewPassw0rd!2" });
+check("new password works", r.status === 200);
+const userToken2 = r.body.token;
+r = await req("POST", "/auth/signup", { username: u.toUpperCase(), email: `up_${u}@example.com`, password: "Passw0rd!1" });
+check("username differing only in case -> 409", r.status === 409, JSON.stringify(r));
+r = await req("POST", "/auth/signup", { username: "e" + stamp, email: `${u}@EXAMPLE.com`, password: "Passw0rd!1" });
+check("email differing only in case -> 409", r.status === 409, JSON.stringify(r));
+r = await req("POST", "/auth/signup", { username: "pp" + stamp, email: `pp${stamp}@x.com`, password: "Passw0rd!1", organizationName: "Org" });
+check("player with organizationName -> 400", r.status === 400, JSON.stringify(r));
+r = await fetch(API + "/me", { headers: { Authorization: "bearer " + userToken2 } });
+check("bearer scheme is case-insensitive", r.status === 200);
+r = await fetch(API + "/me", { headers: { Authorization: userToken2 } });
+check("token without Bearer -> 401", r.status === 401);
 
 // role protection
-r = await req("POST", "/admin/ban", { username: u, start: "2026-01-01", end: "2027-01-01" }, userToken);
+r = await req("POST", "/admin/ban", { username: u, start: "2026-01-01", end: "2027-01-01" }, userToken2);
 check("player calling admin route -> 403", r.status === 403);
 r = await req("GET", "/reports/m1-user-summary");
 check("reports without token -> 401", r.status === 401);
@@ -64,7 +80,7 @@ check("admin reads report -> 200", r.status === 200 && r.body.length === 1, JSON
 r = await req("POST", "/admin/admins", { username: `admin_${stamp}`, email: `admin_${stamp}@x.com`, password: "AdminPass!3" }, admin);
 check("admin creates admin -> 200", r.status === 200, JSON.stringify(r));
 check("new admin can login with role admin", (await req("POST", "/auth/login", { username: `admin_${stamp}`, password: "AdminPass!3" })).body.role === "admin");
-r = await req("POST", "/admin/admins", { username: `admin2_${stamp}`, email: `admin2_${stamp}@x.com`, password: "AdminPass!3" }, userToken);
+r = await req("POST", "/admin/admins", { username: `admin2_${stamp}`, email: `admin2_${stamp}@x.com`, password: "AdminPass!3" }, userToken2);
 check("player creating admin -> 403", r.status === 403);
 
 // ban
@@ -84,7 +100,7 @@ r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, pa
 check("owner approves pending registration -> 200", r.status === 200, JSON.stringify(r));
 r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, orgMena);
 check("deciding again (no longer pending) -> 409", r.status === 409, JSON.stringify(r));
-r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, userToken);
+r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, userToken2);
 check("player deciding registration -> 401/403", [401, 403].includes(r.status));
 
 // organizer: prizes
@@ -275,8 +291,8 @@ r = await req("GET", "/me", null, orgMena);
 check("organizer profile", r.body.organizationName && !("points" in r.body), JSON.stringify(r));
 r = await req("GET", "/me", null, admin);
 check("admin profile", r.body.role === "admin" && r.body.appointedDate, JSON.stringify(r));
-r = await req("PUT", "/me", { email: `new_${stamp}@x.com` }, guestToken);
-check("change own email", r.status === 200 && r.body.email === `new_${stamp}@x.com`, JSON.stringify(r));
+r = await req("PUT", "/me", { email: `NEW_${stamp}@X.com` }, guestToken);
+check("change own email (stored in lower case)", r.status === 200 && r.body.email === `new_${stamp}@x.com`, JSON.stringify(r));
 r = await req("PATCH", "/me", { email: `new_${stamp}@x.com` }, mateToken);
 check("email already taken -> 409", r.status === 409, JSON.stringify(r));
 check("bad email -> 400", (await req("PUT", "/me", { email: "nope" }, guestToken)).status === 400);

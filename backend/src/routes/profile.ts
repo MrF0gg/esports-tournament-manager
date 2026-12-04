@@ -1,8 +1,10 @@
 // The logged-in user's own account
 import { Router } from "express";
 import { pool } from "database";
+import { accountEmail } from "../lib/accounts.js";
+import { transaction } from "../lib/db.js";
 import { ApiError, handle } from "../lib/errors.js";
-import { email, optional, parse, str } from "../lib/validate.js";
+import { optional, parse, str } from "../lib/validate.js";
 import { currentUser, requireAuth, type AuthUser } from "../middleware/auth.js";
 
 export const profileRouter = Router();
@@ -50,26 +52,22 @@ profileRouter.get("/me", requireAuth(), handle((req) => profile(currentUser(req)
 // only the fields that are sent change; the password has its own route
 const update = handle(async (req) => {
   const user = currentUser(req);
-  const b = parse({ email: optional(email), organizationName: optional(str(100)) }, req.body);
+  const b = parse({ email: optional(accountEmail), organizationName: optional(str(100)) }, req.body);
   if (b.organizationName && user.role !== "organizer") {
     throw new ApiError(400, "Only organizers have an organization name");
   }
   if (!b.email && !b.organizationName) throw new ApiError(400, "Nothing to change");
 
-  const client = await pool.connect();
   try {
-    await client.query("BEGIN");
-    if (b.email) await client.query("UPDATE users SET email = $2 WHERE username = $1", [user.username, b.email]);
-    if (b.organizationName) {
-      await client.query("UPDATE organizer SET organization_name = $2 WHERE username = $1", [user.username, b.organizationName]);
-    }
-    await client.query("COMMIT");
+    await transaction(async (db) => {
+      if (b.email) await db.query("UPDATE users SET email = $2 WHERE username = $1", [user.username, b.email]);
+      if (b.organizationName) {
+        await db.query("UPDATE organizer SET organization_name = $2 WHERE username = $1", [user.username, b.organizationName]);
+      }
+    });
   } catch (e: any) {
-    await client.query("ROLLBACK");
     if (e.code === "23505") throw new ApiError(409, "Email already in use");
     throw e;
-  } finally {
-    client.release();
   }
   return profile(user);
 });

@@ -25,7 +25,13 @@ export const email: Rule<string> = (v) => {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : fail("must be an email address");
 };
 
-// not trimmed; bcrypt ignores everything after 72 bytes
+// a password being checked (login, current password): any non-empty text, not trimmed
+export const secret: Rule<string> = (v) => {
+  if (typeof v !== "string" || v === "") return fail("is required");
+  return v.length <= 200 ? v : fail("is too long");
+};
+
+// a new password: not trimmed; bcrypt ignores everything after 72 bytes
 export const password: Rule<string> = (v) => {
   if (typeof v !== "string" || v.length < 8) return fail("must be at least 8 characters");
   return Buffer.byteLength(v) <= 72 ? v : fail("must be at most 72 bytes");
