@@ -2,9 +2,9 @@ import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
 import { Refine, useList } from "@refinedev/core";
 import dataProvider from "@refinedev/simple-rest";
-import { AuthPage, ChangePassword, type Session } from "./Auth";
-
-const API_URL = "http://localhost:4000";
+import { AuthPage, ChangePassword } from "./Auth";
+import { Profile } from "./Profile";
+import { API_URL, type Session } from "./api";
 
 function Tournaments() {
   const { data, isLoading } = useList({ resource: "tournaments" });
@@ -24,18 +24,21 @@ function App() {
     return raw ? JSON.parse(raw) : null;
   });
 
-  const login = (s: Session) => { localStorage.setItem("session", JSON.stringify(s)); setSession(s); };
-  const logout = () => { localStorage.removeItem("session"); setSession(null); };
+  const [notice, setNotice] = useState("");
 
-  if (!session) return <AuthPage onLogin={login} />;
+  const login = (s: Session) => { localStorage.setItem("session", JSON.stringify(s)); setNotice(""); setSession(s); };
+  const logout = (why = "") => { localStorage.removeItem("session"); setNotice(why); setSession(null); };
+
+  if (!session) return <AuthPage onLogin={login} notice={notice} />;
 
   return (
     <div style={{ fontFamily: "sans-serif", maxWidth: 720, margin: "24px auto" }}>
       <h1>Esports Tournament Manager</h1>
-      <p>Logged in as <b>{session.username}</b> ({session.role}) <button onClick={logout}>Log out</button></p>
+      <p>Logged in as <b>{session.username}</b> ({session.role}) <button onClick={() => logout()}>Log out</button></p>
+      <Profile session={session} onSessionEnded={logout} />
+      <ChangePassword session={session} onNewSession={login} />
       <h3>Tournaments</h3>
       <Tournaments />
-      <ChangePassword session={session} />
     </div>
   );
 }

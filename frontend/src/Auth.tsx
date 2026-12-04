@@ -1,26 +1,12 @@
 import { useState } from "react";
-
-const API_URL = "http://localhost:4000";
-
-export interface Session { token: string; username: string; role: string }
-
-async function post(path: string, body: unknown, token?: string) {
-  const res = await fetch(API_URL + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? "Request failed");
-  return data;
-}
+import { api, type Message, type Session } from "./api";
 
 const box: React.CSSProperties = { maxWidth: 360, margin: "40px auto", fontFamily: "sans-serif", display: "grid", gap: 8 };
 
-export function AuthPage({ onLogin }: { onLogin: (s: Session) => void }) {
+export function AuthPage({ onLogin, notice }: { onLogin: (s: Session) => void; notice?: string }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [f, setF] = useState({ username: "", email: "", password: "", role: "player", organizationName: "" });
-  const [msg, setMsg] = useState<{ text: string; error: boolean } | null>(null);
+  const [msg, setMsg] = useState<Message>(notice ? { text: notice, error: true } : null);
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
   async function submit(e: React.FormEvent) {
@@ -28,11 +14,12 @@ export function AuthPage({ onLogin }: { onLogin: (s: Session) => void }) {
     setMsg(null);
     try {
       if (mode === "signup") {
-        await post("/auth/signup", f);
+        const { organizationName, ...account } = f;
+        await api("POST", "/auth/signup", f.role === "organizer" ? f : account);
         setMode("login");
         setMsg({ text: "Account created. You can log in now.", error: false });
       } else {
-        onLogin(await post("/auth/login", { username: f.username, password: f.password }));
+        onLogin(await api("POST", "/auth/login", { username: f.username, password: f.password }));
       }
     } catch (err: any) {
       setMsg({ text: err.message, error: true });
@@ -65,15 +52,16 @@ export function AuthPage({ onLogin }: { onLogin: (s: Session) => void }) {
   );
 }
 
-export function ChangePassword({ session }: { session: Session }) {
+export function ChangePassword({ session, onNewSession }: { session: Session; onNewSession: (s: Session) => void }) {
   const [currentPassword, setCurrent] = useState("");
   const [newPassword, setNew] = useState("");
-  const [msg, setMsg] = useState<{ text: string; error: boolean } | null>(null);
+  const [msg, setMsg] = useState<Message>(null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await post("/auth/change-password", { currentPassword, newPassword }, session.token);
+      // the old token stops working, so keep the new one
+      onNewSession(await api("POST", "/auth/change-password", { currentPassword, newPassword }, session.token));
       setCurrent(""); setNew("");
       setMsg({ text: "Password changed.", error: false });
     } catch (err: any) {
