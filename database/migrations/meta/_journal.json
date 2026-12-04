@@ -13,7 +13,7 @@
       "idx": 1,
       "version": "7",
       "when": 1796388594148,
-      "tag": "0001_procedures_and_reports",
+      "tag": "0001_reports",
       "breakpoints": true
     },
     {
@@ -21,6 +21,20 @@
       "version": "7",
       "when": 1796388595917,
       "tag": "0002_ranks_and_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796390230259,
+      "tag": "0003_procedures",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796390505441,
+      "tag": "0004_alliance_status",
       "breakpoints": true
     }
   ]

@@ -117,7 +117,13 @@ export const teams = pgTable("team", {
     .references(() => ranks.rankId, { onUpdate: "cascade" }),
   allianceName: varchar("alliance_name", { length: 100 })
     .references((): AnyPgColumn => alliances.allianceName, { onUpdate: "cascade", onDelete: "set null" }),
-}, (t) => [check("teams_points_nonneg", sql`${t.points} >= 0`)]);
+  // join request approval by the alliance leader (not in the schema diagram)
+  allianceStatus: varchar("alliance_status", { length: 20 }),
+}, (t) => [
+  check("teams_points_nonneg", sql`${t.points} >= 0`),
+  check("teams_alliance_status_valid", sql`${t.allianceStatus} IN ('pending','accepted')`),
+  check("teams_alliance_status_together", sql`(${t.allianceName} IS NULL) = (${t.allianceStatus} IS NULL)`),
+]);
 
 export const alliances = pgTable("alliance", {
   allianceName: varchar("alliance_name", { length: 100 }).primaryKey(),

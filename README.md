@@ -17,9 +17,10 @@ PERN stack app (PostgreSQL, Express, React, Node) using Drizzle ORM and Refine c
 5. `npm run db:seed` loads sample data (25 matches, 40 players, 8 teams...). Logins: `admin` / `Admin123!`, all others `Password123!`.
 
 ## Database
-Schema in `database/src/schema.ts` follows the ER diagrams (27 tables). Derived ER attributes (Number_of_Players,
+Schema in `database/src/schema.ts` follows the ER diagrams (27 tables; `team.alliance_status` is an addition to the schema diagram). Derived ER attributes (Number_of_Players,
 Number_of_Teams, Number_of_matches, Ban_Duration) are computed in queries, not stored.
 Rank is stored and follows Points through a trigger. Design rules are enforced in `database/migrations/0002_ranks_and_rules.sql`.
+All stored procedures are in `database/migrations/0003_procedures.sql`; reports (views) are in `0001_reports.sql`.
 
 ## Branching
 - `main`: stable, release-ready

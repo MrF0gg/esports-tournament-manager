@@ -1,7 +1,7 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { pool } from "database";
-import { requireAuth, currentUser } from "./auth.js";
+import { requireAuth, currentUser, type Role } from "./auth.js";
 
 export const router = Router();
 
@@ -61,9 +61,46 @@ router.post("/admin/ban", requireAuth("admin"), call(async (b, req) => {
 
 router.post("/organizer/registrations/decision", requireAuth("organizer"), call(async (b, req) => {
   await pool.query("CALL sp_decide_registration($1, $2, $3, $4)",
-    [currentUser(req).username, b.tournamentId, b.team, b.approve]);
+    [currentUser(req).username, b.tournamentId, b.participant, b.approve]);
 }));
 
 router.post("/organizer/distribute-prizes", requireAuth("organizer"), call(async (b, req) => {
   await pool.query("CALL sp_distribute_prizes($1, $2)", [currentUser(req).username, b.tournamentId]);
+}));
+
+// Routes whose procedure takes the logged-in username followed by body fields, in order.
+// The procedure itself checks ownership (leader of that team, organizer of that tournament).
+const procedureRoute = (path: string, role: Role, procedure: string, fields: string[]) =>
+  router.post(path, requireAuth(role), call(async (b, req) => {
+    const args = [currentUser(req).username, ...fields.map((f) => b[f])];
+    await pool.query(`CALL ${procedure}(${args.map((_, i) => "$" + (i + 1)).join(", ")})`, args);
+  }));
+
+procedureRoute("/player/join-requests", "player", "sp_request_join_team", ["team"]);
+procedureRoute("/player/teams", "player", "sp_create_team", ["team"]);
+procedureRoute("/leader/join-requests/decision", "player", "sp_decide_join_request", ["player", "approve"]);
+procedureRoute("/leader/alliances", "player", "sp_create_alliance", ["alliance"]);
+procedureRoute("/leader/registrations", "player", "sp_register_tournament", ["tournamentId"]);
+procedureRoute("/leader/disputes", "player", "sp_file_dispute", ["matchId", "description"]);
+procedureRoute("/organizer/match-results", "organizer", "sp_record_match_result", ["matchId", "winner"]);
+procedureRoute("/organizer/disputes/decision", "organizer", "sp_resolve_dispute", ["leader", "matchId", "uphold"]);
+
+procedureRoute("/player/team/leave", "player", "sp_leave_team", []);
+procedureRoute("/leader/members/remove", "player", "sp_remove_member", ["player"]);
+procedureRoute("/leader/transfer", "player", "sp_transfer_leadership", ["player"]);
+procedureRoute("/leader/alliance-requests", "player", "sp_request_join_alliance", ["alliance"]);
+procedureRoute("/leader/alliance-requests/decision", "player", "sp_decide_alliance_request", ["team", "approve"]);
+procedureRoute("/leader/alliance-teams/remove", "player", "sp_remove_from_alliance", ["team"]);
+procedureRoute("/leader/lineups", "player", "sp_set_lineup", ["matchId", "players"]);
+
+router.post("/organizer/matches", requireAuth("organizer"), call(async (b, req) => {
+  const r = await pool.query("CALL sp_schedule_match($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL::int)",
+    [currentUser(req).username, b.tournamentId, b.name, b.time, b.round, b.venueId, b.refereeId, b.game, b.team1, b.team2]);
+  return { matchId: r.rows[0].p_match };
+}));
+
+router.post("/organizer/tournaments", requireAuth("organizer"), call(async (b, req) => {
+  const r = await pool.query("CALL sp_create_tournament($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL::int)",
+    [currentUser(req).username, b.name, b.startDate, b.endDate, b.stages, b.country, b.minimumRank, b.sponsorId, b.games, b.prizes]);
+  return { tournamentId: r.rows[0].p_tournament };
 }));

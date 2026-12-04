@@ -102,7 +102,7 @@ async function main() {
   ]);
   for (let a = 0; a < 2; a++) {
     for (const t of allianceTeams[a]) {
-      await tx.update(s.teams).set({ allianceName: allianceNames[a] }).where(sql`${s.teams.teamName} = ${t}`);
+      await tx.update(s.teams).set({ allianceName: allianceNames[a], allianceStatus: "accepted" }).where(sql`${s.teams.teamName} = ${t}`);
     }
   }
   });
