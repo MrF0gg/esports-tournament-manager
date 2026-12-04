@@ -4,6 +4,9 @@ import { Button, enc, Form, useRun, type Field, type Run } from "./actions";
 import { Get, link, Table, when } from "./ui";
 
 const named = (rows: any[]) => rows.map((r) => ({ value: r.id, label: r.name }));
+// select values are text; turn the chosen ids into numbers
+const numbers = (v: Record<string, any>, ...keys: string[]) =>
+  ({ ...v, ...Object.fromEntries(keys.filter((k) => v[k]).map((k) => [k, Number(v[k])])) });
 
 // ---------- organizer ----------
 function CreateTournament({ run }: { run: Run }) {
@@ -53,10 +56,16 @@ function ManageTournament({ id, run }: { id: number; run: Run }) {
     <Get path={`/tournaments/${id}`}>{(t) => (
       <div style={{ border: "2px solid #888", padding: 12 }}>
         <h3>Managing {t.tournamentName}</h3>
-        <Form title="Edit:" submit="Save" onSubmit={(v) => run("PUT", `/organizer/tournaments/${id}`, v)} fields={[
-          { name: "name", label: "Name" }, { name: "startDate", label: "Starts", type: "date" },
-          { name: "endDate", label: "Ends", type: "date" }, { name: "country", label: "Country" },
-        ]} />
+        <Get path="/sponsors?_end=500">{(sponsors) => (
+          <Get path="/ranks">{(ranks) => (
+            <Form title="Edit:" submit="Save" onSubmit={(v) => run("PUT", `/organizer/tournaments/${id}`, numbers(v, "minimumRank", "sponsorId"))} fields={[
+              { name: "name", label: "Name" }, { name: "startDate", label: "Starts", type: "date" },
+              { name: "endDate", label: "Ends", type: "date" }, { name: "country", label: "Country" },
+              { name: "minimumRank", label: "Minimum rank", options: named(ranks) },
+              { name: "sponsorId", label: "Sponsor", options: named(sponsors) },
+            ]} />
+          )}</Get>
+        )}</Get>
         <Button label="Cancel tournament" onClick={() => run("DELETE", `/organizer/tournaments/${id}`)} />
         <Button label="Calculate standings" onClick={() => run("POST", "/organizer/standings", { tournamentId: id })} />
         <Button label="Distribute prizes" onClick={() => run("POST", "/organizer/distribute-prizes", { tournamentId: id })} />
@@ -64,6 +73,7 @@ function ManageTournament({ id, run }: { id: number; run: Run }) {
           onSubmit={(v) => run("POST", "/organizer/brackets", { tournamentId: id, ...v })} />
 
         <h4>Matches</h4>
+        <Get path="/venues?_end=500">{(venues) => (<Get path="/referees?_end=500">{(referees) => (
         <Get path={`/matches?tournamentId=${id}&_end=200`}>{(rows) => (
           <Table rows={rows} columns={[
             { key: "matchName", title: "Match", render: (m) => link(`matches/${m.id}`, m.matchName) },
@@ -74,13 +84,17 @@ function ManageTournament({ id, run }: { id: number; run: Run }) {
             )) },
             { key: "x", title: "Change", render: (m) => m.winner ? "-" : (
               <>
-                <Form submit="Move" fields={[{ name: "time", label: "to", type: "datetime-local" }]}
-                  onSubmit={(v) => run("PUT", `/organizer/matches/${m.id}`, v)} />
+                <Form submit="Move" fields={[
+                  { name: "time", label: "time", type: "datetime-local" },
+                  { name: "venueId", label: "venue", options: named(venues) },
+                  { name: "refereeId", label: "referee", options: named(referees.filter((r: any) => r.game === m.game)) },
+                ]} onSubmit={(v) => run("PUT", `/organizer/matches/${m.id}`, numbers(v, "venueId", "refereeId"))} />
                 <Button label="Remove" onClick={() => run("DELETE", `/organizer/matches/${m.id}`)} />
               </>
             ) },
           ]} />
         )}</Get>
+        )}</Get>)}</Get>
 
         <h4>Schedule a match by hand</h4>
         <Form submit="Find free referees and venues" fields={[
@@ -208,6 +222,7 @@ export function Admin() {
   const { run, version, banner } = useRun();
   const [section, setSection] = useState("users");
   const [search, setSearch] = useState("");
+  const [editingUser, setEditingUser] = useState<string>();
   return (
     <div>
       <h2>Administration</h2>
@@ -219,12 +234,21 @@ export function Admin() {
             <Form title="New admin:" submit="Create" onSubmit={(v) => run("POST", "/admin/admins", v)} fields={[
               { name: "username", label: "Username" }, { name: "email", label: "Email", type: "email" },
               { name: "password", label: "Password", type: "password" }]} />
+            {editingUser && (
+              <Form key={editingUser} title={`Edit ${editingUser}:`} submit="Save user" onSubmit={(v) => run("PUT", `/admin/users/${enc(editingUser)}`, v)} fields={[
+                { name: "email", label: "New email", type: "email" }, { name: "password", label: "New password", type: "password" }]} />
+            )}
             <label>Search username <input value={search} onChange={(e) => setSearch(e.target.value)} /></label>
             <Get path={`/admin/users?_end=30&username_like=${enc(search)}`}>{(rows) => (
               <Table rows={rows} columns={[
                 { key: "username", title: "Username" }, { key: "email", title: "Email" }, { key: "role", title: "Role" },
                 { key: "banned", title: "Banned", render: (u) => (u.banned ? "yes" : "") },
-                { key: "x", title: "Actions", render: (u) => <Button label="Delete" onClick={() => run("DELETE", `/admin/users/${enc(u.username)}`)} /> },
+                { key: "x", title: "Actions", render: (u) => (
+                  <>
+                    <Button label="Edit" onClick={() => setEditingUser(u.username)} />
+                    <Button label="Delete" onClick={() => run("DELETE", `/admin/users/${enc(u.username)}`)} />
+                  </>
+                ) },
               ]} />
             )}</Get>
             <p><i>The first 30 matches are shown.</i></p>
