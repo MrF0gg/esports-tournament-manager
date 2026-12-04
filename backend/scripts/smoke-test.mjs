@@ -74,7 +74,7 @@ r = await req("GET", "/reports/m1-user-summary");
 check("reports without token -> 401", r.status === 401);
 
 // admin
-const admin = await login("admin", "Admin123!");
+const admin = await login("admin", "Password123!");
 r = await req("GET", "/reports/m1-user-summary", null, admin);
 check("admin reads report -> 200", r.status === 200 && r.body.length === 1, JSON.stringify(r));
 r = await req("POST", "/admin/admins", { username: `admin_${stamp}`, email: `admin_${stamp}@x.com`, password: "AdminPass!3" }, admin);

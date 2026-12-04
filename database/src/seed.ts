@@ -123,7 +123,7 @@ async function seed(db: Parameters<Parameters<typeof root.transaction>[0]>[0]) {
 
   await db.execute(sql`TRUNCATE users, game, venue, sponsor, prize, referee, team, alliance, tournament RESTART IDENTITY CASCADE`);
 
-  const adminPw = await bcrypt.hash("Admin123!", 10);
+  const adminPw = await bcrypt.hash("Password123!", 10);
   const userPw = await bcrypt.hash("Password123!", 10);
 
   // users
