@@ -21,6 +21,7 @@ const venueRows = [
   { venueName: "Giza Gaming Hub", country: "Egypt", city: "Giza", street: "26th of July Corridor" },
   { venueName: "Lanxess Arena", country: "Germany", city: "Cologne", street: "Willy-Brandt-Platz 3" },
   { venueName: "Uber Arena", country: "Germany", city: "Berlin", street: "Mercedes-Platz 1" },
+  { venueName: "Online Server", country: "Online", city: "Online", street: "Online" },
 ];
 const sponsorRows = [
   { email: "esports@redbull.example.com", sponsorName: "Red Bull", industry: "Beverages" },
@@ -36,6 +37,12 @@ const prizeRows = [
   { type: "Cash", amount: "100000.00", description: "Grand champion cash prize" },
   { type: "Cash", amount: "40000.00", description: "Runner-up cash prize" },
   { type: "Hardware", amount: "20000.00", description: "Third place gaming gear bundle" },
+  { type: "Cash", amount: "75000.00", description: "Berlin Masters champion cash prize" },
+  { type: "Cash", amount: "35000.00", description: "Berlin Masters runner-up cash prize" },
+  { type: "Hardware", amount: "15000.00", description: "Berlin Masters third place hardware bundle" },
+  { type: "Cash", amount: "80000.00", description: "Alliance Clash champion cash prize" },
+  { type: "Cash", amount: "30000.00", description: "Alliance Clash runner-up cash prize" },
+  { type: "Hardware", amount: "12000.00", description: "Alliance Clash third place hardware bundle" },
 ];
 const refereeNames = [
   "Hassan El-Sayed", "Nadia Farid", "Markus Weber", "Lena Fischer", "Tamer Ghoneim", "Sara Mostafa",
@@ -75,27 +82,30 @@ async function main() {
     { username: "org_mena", organizationName: "Arena Events MENA" },
     { username: "org_euro", organizationName: "EuroGaming League" },
   ]);
-  await db.insert(s.players).values(handles.map((h, i) => ({ username: h, rating: 900 + ((i * 37) % 700) })));
+  await db.insert(s.players).values(handles.map((h, i) => ({ username: h, points: 900 + ((i * 37) % 700) })));
 
   // teams (alliance linked afterwards because Team <-> Alliance reference each other)
   await db.insert(s.teams).values(teamNames.map((t, i) => ({
-    teamName: t, foundingDate: `${2022 + (i % 3)}-0${1 + (i % 9)}-15`, rating: 1000 + i * 45,
+    teamName: t, foundingDate: `${2022 + (i % 3)}-0${1 + (i % 9)}-15`, points: 1000 + i * 45,
   })));
   await db.insert(s.leaders).values(teamNames.map((t, i) => ({ username: handles[i * 5], teamName: t })));
   await db.insert(s.members).values(
     teamNames.flatMap((t, i) => handles.slice(i * 5 + 1, i * 5 + 5).map((h) => ({ username: h, teamName: t, status: "accepted" }))),
   );
-  await db.insert(s.alliances).values([
-    { allianceName: "Nile Federation", foundingDate: "2025-02-01", rating: 1200, leadingTeam: teamNames[0] },
-    { allianceName: "Desert Coalition", foundingDate: "2025-03-01", rating: 1150, leadingTeam: teamNames[4] },
-  ]);
+  // one transaction: "the leading team belongs to its alliance" is checked at commit
   const allianceTeams = [teamNames.slice(0, 4), teamNames.slice(4)];
   const allianceNames = ["Nile Federation", "Desert Coalition"];
+  await db.transaction(async (tx) => {
+  await tx.insert(s.alliances).values([
+    { allianceName: "Nile Federation", foundingDate: "2025-02-01", points: 1200, leadingTeam: teamNames[0] },
+    { allianceName: "Desert Coalition", foundingDate: "2025-03-01", points: 1150, leadingTeam: teamNames[4] },
+  ]);
   for (let a = 0; a < 2; a++) {
     for (const t of allianceTeams[a]) {
-      await db.update(s.teams).set({ allianceName: allianceNames[a] }).where(sql`${s.teams.teamName} = ${t}`);
+      await tx.update(s.teams).set({ allianceName: allianceNames[a] }).where(sql`${s.teams.teamName} = ${t}`);
     }
   }
+  });
 
   await db.insert(s.games).values(gameRows);
   const venues = await db.insert(s.venues).values(venueRows).returning();
@@ -115,11 +125,11 @@ async function main() {
 
   // tournaments
   const tDefs = [
-    { name: "Cairo Open 2026", start: "2026-03-10", game: "Valorant", country: "Egypt", sponsor: 0, org: "org_mena", minRank: 0, prizes: [0, 1, 2] },
-    { name: "Nile League Championship", start: "2026-05-05", game: "League of Legends", country: "Egypt", sponsor: 2, org: "org_mena", minRank: 800, prizes: [0, 1, 2] },
-    { name: "Berlin Masters", start: "2026-07-14", game: "Counter-Strike 2", country: "Germany", sponsor: 1, org: "org_euro", minRank: 900, prizes: [3, 4, 5] },
+    { name: "Cairo Open 2026", start: "2026-03-10", game: "Valorant", country: "Egypt", sponsor: 0, org: "org_mena", minRank: 1, prizes: [0, 1, 2] },
+    { name: "Nile League Championship", start: "2026-05-05", game: "League of Legends", country: "Egypt", sponsor: 2, org: "org_mena", minRank: 4, prizes: [3, 4, 5] },
+    { name: "Berlin Masters", start: "2026-07-14", game: "Counter-Strike 2", country: "Germany", sponsor: 1, org: "org_euro", minRank: 5, prizes: [6, 7, 8] },
   ];
-  const allianceT = { name: "MENA Alliance Clash", start: "2026-09-20", country: "Egypt", sponsor: 3, org: "org_mena", minRank: 900, prizes: [3, 4, 5],
+  const allianceT = { name: "MENA Alliance Clash", start: "2026-09-20", country: "Egypt", sponsor: 3, org: "org_mena", minRank: 5, prizes: [9, 10, 11],
     games: ["Valorant", "League of Legends", "Counter-Strike 2", "Dota 2"] };
 
   const refFor = (game: string, k: number) => {
@@ -219,6 +229,12 @@ async function main() {
         win, t.games[k], vs[k % vs.length].venueId, [a, b]);
     }
   }
+
+  // Cairo Open (sub) qualifies its top 3 into the Nile League Championship (main)
+  const all = await db.select().from(s.tournaments).orderBy(s.tournaments.tournamentId);
+  await db.insert(s.tournamentPrerequisites).values({
+    subTournament: all[0].tournamentId, mainTournament: all[1].tournamentId, minPlacement: 3,
+  });
 
   for (const dp of disputes) {
     await db.insert(s.disputes).values({

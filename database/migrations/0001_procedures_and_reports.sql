@@ -75,7 +75,7 @@ END $$;
 
 -- COMPLEX 2 -- Organizer: "Publish final standings, and distribute prizes"
 -- Touches: tournament, alliance_tournament, teams_in_tournament / alliances_in_tournament,
--- team / alliance (rating by placement), prizes_in_tournament.
+-- team / alliance (points by placement), prizes_in_tournament, tournament_prerequisites.
 CREATE OR REPLACE PROCEDURE sp_distribute_prizes(p_organizer varchar, p_tournament int)
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -96,7 +96,7 @@ BEGIN
       RAISE EXCEPTION 'Final standings are not complete';
     END IF;
     UPDATE alliance a
-       SET rating = a.rating + CASE x.placement WHEN 1 THEN 50 WHEN 2 THEN 30 WHEN 3 THEN 15 ELSE 0 END
+       SET points = a.points + CASE x.placement WHEN 1 THEN 50 WHEN 2 THEN 30 WHEN 3 THEN 15 ELSE 0 END
       FROM alliances_in_tournament x
      WHERE x.tournament_id = p_tournament AND x.status = 'approved' AND a.alliance_name = x.alliance_name;
   ELSE
@@ -105,12 +105,29 @@ BEGIN
       RAISE EXCEPTION 'Final standings are not complete';
     END IF;
     UPDATE team t
-       SET rating = t.rating + CASE x.placement WHEN 1 THEN 50 WHEN 2 THEN 30 WHEN 3 THEN 15 ELSE 0 END
+       SET points = t.points + CASE x.placement WHEN 1 THEN 50 WHEN 2 THEN 30 WHEN 3 THEN 15 ELSE 0 END
       FROM teams_in_tournament x
      WHERE x.tournament_id = p_tournament AND x.status = 'approved' AND t.team_name = x.team_name;
   END IF;
 
   UPDATE prizes_in_tournament SET status = 'distributed' WHERE tournament_id = p_tournament;
+
+  -- qualified participants are placed in the main tournament automatically
+  IF v_is_alliance THEN
+    INSERT INTO alliances_in_tournament (tournament_id, alliance_name, status)
+    SELECT r.main_tournament, x.alliance_name, 'approved'
+      FROM tournament_prerequisites r
+      JOIN alliances_in_tournament x ON x.tournament_id = r.sub_tournament
+     WHERE r.sub_tournament = p_tournament AND x.status = 'approved' AND x.placement <= r.min_placement
+    ON CONFLICT (tournament_id, alliance_name) DO UPDATE SET status = 'approved';
+  ELSE
+    INSERT INTO teams_in_tournament (tournament_id, team_name, status)
+    SELECT r.main_tournament, x.team_name, 'approved'
+      FROM tournament_prerequisites r
+      JOIN teams_in_tournament x ON x.tournament_id = r.sub_tournament
+     WHERE r.sub_tournament = p_tournament AND x.status = 'approved' AND x.placement <= r.min_placement
+    ON CONFLICT (tournament_id, team_name) DO UPDATE SET status = 'approved';
+  END IF;
 END $$;
 --> statement-breakpoint
 
@@ -126,17 +143,17 @@ SELECT (SELECT count(*) FROM users) AS total_users,
        (SELECT count(*) FROM banned_users) AS total_bans;
 --> statement-breakpoint
 
--- M2 Player rating statistics
-CREATE OR REPLACE VIEW rpt_m2_player_rating_stats AS
-SELECT count(*) AS players, min(rating) AS min_rating, max(rating) AS max_rating,
-       round(avg(rating), 2) AS avg_rating
+-- M2 Player points statistics
+CREATE OR REPLACE VIEW rpt_m2_player_points_stats AS
+SELECT count(*) AS players, min(points) AS min_points, max(points) AS max_points,
+       round(avg(points), 2) AS avg_points
 FROM player;
 --> statement-breakpoint
 
--- M3 Team rating statistics
-CREATE OR REPLACE VIEW rpt_m3_team_rating_stats AS
-SELECT count(*) AS teams, min(rating) AS min_rating, max(rating) AS max_rating,
-       round(avg(rating), 2) AS avg_rating
+-- M3 Team points statistics
+CREATE OR REPLACE VIEW rpt_m3_team_points_stats AS
+SELECT count(*) AS teams, min(points) AS min_points, max(points) AS max_points,
+       round(avg(points), 2) AS avg_points
 FROM team;
 --> statement-breakpoint
 
@@ -203,18 +220,20 @@ SELECT t.tournament_name, tt.placement, tt.team_name, tt.status,
 CREATE OR REPLACE VIEW rpt_d2_player_performance AS
 SELECT p.username,
        COALESCE(mem.team_name, ld.team_name) AS team_name,
-       p.rating,
+       p.points,
+       rk.rank_name,
        count(pm.match_id) AS matches_played,
        count(pm.match_id) FILTER (WHERE tm.winner = COALESCE(mem.team_name, ld.team_name)) AS matches_won,
        round(100.0 * count(pm.match_id) FILTER (WHERE tm.winner = COALESCE(mem.team_name, ld.team_name))
              / NULLIF(count(pm.match_id), 0), 1) AS win_rate_pct
   FROM player p
+  JOIN rank rk ON rk.rank_id = p.rank
   LEFT JOIN member mem ON mem.username = p.username
   LEFT JOIN leader ld ON ld.username = p.username
   LEFT JOIN players_in_match pm ON pm.username = p.username
   LEFT JOIN teams_in_match tm ON tm.match_id = pm.match_id
- GROUP BY p.username, p.rating, mem.team_name, ld.team_name
- ORDER BY matches_won DESC, p.rating DESC;
+ GROUP BY p.username, p.points, rk.rank_name, mem.team_name, ld.team_name
+ ORDER BY matches_won DESC, p.points DESC;
 --> statement-breakpoint
 
 -- D3 Tournament overview: organizer, sponsor, participants, matches and prize pool

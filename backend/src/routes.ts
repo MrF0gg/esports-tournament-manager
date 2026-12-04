@@ -8,8 +8,8 @@ export const router = Router();
 const reports: Record<string, string> = {
   // managerial
   "m1-user-summary": "rpt_m1_user_summary",
-  "m2-player-rating-stats": "rpt_m2_player_rating_stats",
-  "m3-team-rating-stats": "rpt_m3_team_rating_stats",
+  "m2-player-points-stats": "rpt_m2_player_points_stats",
+  "m3-team-points-stats": "rpt_m3_team_points_stats",
   "m4-alliance-size-stats": "rpt_m4_alliance_size_stats",
   "m5-prize-pool-stats": "rpt_m5_prize_pool_stats",
   "m6-matches-per-tournament-stats": "rpt_m6_matches_per_tournament_stats",

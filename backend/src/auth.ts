@@ -33,8 +33,11 @@ authRouter.post("/auth/signup", async (req, res) => {
     await client.query("BEGIN");
     await client.query("INSERT INTO users (username, email, password) VALUES ($1, $2, $3)",
       [username, email, await bcrypt.hash(password, 10)]);
-    if (role === "player") await client.query("INSERT INTO player (username) VALUES ($1)", [username]);
-    else await client.query("INSERT INTO organizer (username, organization_name) VALUES ($1, $2)", [username, organizationName]);
+    if (role === "player") {
+      await client.query("INSERT INTO player (username) VALUES ($1)", [username]);
+      // every player is a member (without a team) until they become a leader
+      await client.query("INSERT INTO member (username) VALUES ($1)", [username]);
+    } else await client.query("INSERT INTO organizer (username, organization_name) VALUES ($1, $2)", [username, organizationName]);
     await client.query("COMMIT");
     res.status(201).json({ username, role });
   } catch (e: any) {

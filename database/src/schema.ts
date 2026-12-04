@@ -7,9 +7,21 @@ import {
 /**
  * Schema derived from the team's ER diagrams (Figure 1: attributes, Figure 2: relationships).
  * Derived attributes in the ER (dotted ovals) are NOT stored; compute them in queries/reports:
- *   Player.Rank, Team.Rank, Alliance.Rank, Team.Number_of_Players, Alliance.Number_of_Teams,
- *   Match.Number_of_Players, Tournament(Team/Alliance).Number_of_matches, Ban.Ban_Duration
+ *   Team.Number_of_Players, Alliance.Number_of_Teams, Match.Number_of_Players,
+ *   Tournament(Team/Alliance).Number_of_matches, Ban.Ban_Duration
+ * Rank of a player/team/alliance is stored (see schema diagram) and kept in step with Points by a trigger.
+ * Rules that need more than one row or table are triggers in migrations/0002_ranks_and_rules.sql.
  */
+
+// ---------- RANK (the higher the id, the higher the rank, starting at 1) ----------
+export const ranks = pgTable("rank", {
+  rankId: integer("rank_id").primaryKey(),
+  rankName: varchar("rank_name", { length: 50 }).notNull().unique(),
+  requiredPoints: integer("required_points").notNull().unique(),
+}, (t) => [
+  check("rank_id_pos", sql`${t.rankId} > 0`),
+  check("rank_points_nonneg", sql`${t.requiredPoints} >= 0`),
+]);
 
 // ---------- USER hierarchy (disjoint specialization: Admin | Player | Organizer) ----------
 export const users = pgTable("users", {
@@ -35,8 +47,10 @@ export const organizers = pgTable("organizer", {
 export const players = pgTable("player", {
   username: varchar("username", { length: 50 }).primaryKey()
     .references(() => users.username, { onDelete: "cascade", onUpdate: "cascade" }),
-  rating: integer("rating").default(1000).notNull(),
-}, (t) => [check("players_rating_nonneg", sql`${t.rating} >= 0`)]);
+  points: integer("points").default(0).notNull(),
+  rankId: integer("rank").default(1).notNull()
+    .references(() => ranks.rankId, { onUpdate: "cascade" }),
+}, (t) => [check("players_points_nonneg", sql`${t.points} >= 0`)]);
 
 // ---------- Ban (Admin 1 --- N User) ----------
 export const bans = pgTable("banned_users", {
@@ -98,28 +112,36 @@ export const referees = pgTable("referee", {
 export const teams = pgTable("team", {
   teamName: varchar("team_name", { length: 100 }).primaryKey(),
   foundingDate: date("founding_date").notNull(),
-  rating: integer("rating").default(1000).notNull(),
+  points: integer("points").default(0).notNull(),
+  rankId: integer("rank").default(1).notNull()
+    .references(() => ranks.rankId, { onUpdate: "cascade" }),
   allianceName: varchar("alliance_name", { length: 100 })
     .references((): AnyPgColumn => alliances.allianceName, { onUpdate: "cascade", onDelete: "set null" }),
-}, (t) => [check("teams_rating_nonneg", sql`${t.rating} >= 0`)]);
+}, (t) => [check("teams_points_nonneg", sql`${t.points} >= 0`)]);
 
 export const alliances = pgTable("alliance", {
   allianceName: varchar("alliance_name", { length: 100 }).primaryKey(),
   foundingDate: date("founding_date").notNull(),
-  rating: integer("rating").default(1000).notNull(),
+  points: integer("points").default(0).notNull(),
+  rankId: integer("rank").default(1).notNull()
+    .references(() => ranks.rankId, { onUpdate: "cascade" }),
   leadingTeam: varchar("leading_team", { length: 100 }).notNull().unique()
     .references((): AnyPgColumn => teams.teamName, { onUpdate: "cascade" }),
-}, (t) => [check("alliances_rating_nonneg", sql`${t.rating} >= 0`)]);
+}, (t) => [check("alliances_points_nonneg", sql`${t.points} >= 0`)]);
 
 // ---------- PLAYER hierarchy (disjoint: Member | Leader) ----------
-// Member Belongs to Team (N:1) with relationship attribute Status (join request approval)
+// Member Belongs to Team (N:1, partial) with relationship attribute Status (join request approval).
+// A player who is not a leader is a member; team and status stay NULL until they request a team.
 export const members = pgTable("member", {
   username: varchar("username", { length: 50 }).primaryKey()
     .references(() => players.username, { onDelete: "cascade", onUpdate: "cascade" }),
-  teamName: varchar("team_name", { length: 100 }).notNull()
+  teamName: varchar("team_name", { length: 100 })
     .references(() => teams.teamName, { onUpdate: "cascade" }),
-  status: varchar("status", { length: 20 }).default("pending").notNull(),
-}, (t) => [check("members_status_valid", sql`${t.status} IN ('pending','accepted')`)]);
+  status: varchar("status", { length: 20 }),
+}, (t) => [
+  check("members_status_valid", sql`${t.status} IN ('pending','accepted')`),
+  check("members_team_status_together", sql`(${t.teamName} IS NULL) = (${t.status} IS NULL)`),
+]);
 
 // Leader Leads Team (1:1, total on both sides)
 export const leaders = pgTable("leader", {
@@ -137,7 +159,9 @@ export const tournaments = pgTable("tournament", {
   endDate: date("end_date").notNull(),
   numberOfStages: integer("number_of_stages").notNull(),
   country: varchar("country", { length: 60 }).notNull(),
-  minimumRank: integer("minimum_rank").default(0).notNull(),
+  // Tournament Has Rank (minimum rank required to register)
+  minimumRank: integer("minimum_rank").default(1).notNull()
+    .references(() => ranks.rankId, { onUpdate: "cascade" }),
   // Sponsor Sponsors Tournament (1 sponsor : N tournaments)
   sponsorId: integer("sponsor_id").notNull()
     .references(() => sponsors.sponsorId, { onUpdate: "cascade" }),
@@ -147,6 +171,19 @@ export const tournaments = pgTable("tournament", {
 }, (t) => [
   check("tournaments_dates_valid", sql`${t.endDate} >= ${t.startDate}`),
   check("tournaments_stages_pos", sql`${t.numberOfStages} > 0`),
+]);
+
+// Tournament Requires Tournament: a main tournament has many sub tournaments,
+// each sub tournament qualifies into one main tournament.
+export const tournamentPrerequisites = pgTable("tournament_prerequisites", {
+  mainTournament: integer("main_tournament").notNull()
+    .references(() => tournaments.tournamentId, { onDelete: "cascade" }),
+  subTournament: integer("sub_tournament").primaryKey()
+    .references(() => tournaments.tournamentId, { onDelete: "cascade" }),
+  minPlacement: integer("min_placement").notNull(),
+}, (t) => [
+  check("prereq_distinct", sql`${t.mainTournament} <> ${t.subTournament}`),
+  check("prereq_min_placement", sql`${t.minPlacement} BETWEEN 1 AND 3`),
 ]);
 
 // Team Tournament Has Game (N:1)
@@ -209,6 +246,7 @@ export const tournamentPrizes = pgTable("prizes_in_tournament", {
   status: varchar("status", { length: 20 }).default("pending").notNull(),
 }, (t) => [
   primaryKey({ columns: [t.tournamentId, t.prizeId] }),
+  unique("tournament_prizes_unique_prize").on(t.prizeId), // a prize belongs to one tournament
   unique("tournament_prizes_unique_placement").on(t.tournamentId, t.placement),
   check("tp_placement_top3", sql`${t.placement} BETWEEN 1 AND 3`),
   check("tp_status_valid", sql`${t.status} IN ('pending','distributed')`),
@@ -231,8 +269,8 @@ export const matches = pgTable("match", {
     .references(() => games.gameName, { onUpdate: "cascade" }),
 }, (t) => [
   check("matches_round_pos", sql`${t.round} > 0`),
-  // a venue cannot host / a referee cannot manage two matches at the same time
-  unique("matches_venue_time_unique").on(t.venueId, t.scheduledTime),
+  // a referee cannot manage two matches at the same time
+  // (the same rule for venues is a trigger, because online venues are exempt)
   unique("matches_referee_time_unique").on(t.refereeId, t.scheduledTime),
 ]);
 

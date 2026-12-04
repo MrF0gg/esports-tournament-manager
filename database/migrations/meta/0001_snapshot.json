@@ -1,6 +1,6 @@
 {
-  "id": "d05e3117-d360-4a24-aee1-33246487a02d",
-  "prevId": "aa50f3da-9e56-438e-b5bc-4d7f33fce02c",
+  "id": "7ebf1100-6d82-45c8-86da-2b4753902a69",
+  "prevId": "96d13b1b-2748-4a41-9d25-be729ff27e8d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -246,12 +246,19 @@
           "primaryKey": false,
           "notNull": true
         },
-        "rating": {
-          "name": "rating",
+        "points": {
+          "name": "points",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "default": 1000
+          "default": 0
+        },
+        "rank": {
+          "name": "rank",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         },
         "leading_team": {
           "name": "leading_team",
@@ -262,6 +269,19 @@
       },
       "indexes": {},
       "foreignKeys": {
+        "alliance_rank_rank_rank_id_fk": {
+          "name": "alliance_rank_rank_rank_id_fk",
+          "tableFrom": "alliance",
+          "columnsFrom": [
+            "rank"
+          ],
+          "tableTo": "rank",
+          "columnsTo": [
+            "rank_id"
+          ],
+          "onUpdate": "cascade",
+          "onDelete": "no action"
+        },
         "alliance_leading_team_team_team_name_fk": {
           "name": "alliance_leading_team_team_team_name_fk",
           "tableFrom": "alliance",
@@ -288,9 +308,9 @@
       },
       "policies": {},
       "checkConstraints": {
-        "alliances_rating_nonneg": {
-          "name": "alliances_rating_nonneg",
-          "value": "\"alliance\".\"rating\" >= 0"
+        "alliances_points_nonneg": {
+          "name": "alliances_points_nonneg",
+          "value": "\"alliance\".\"points\" >= 0"
         }
       },
       "isRLSEnabled": false
@@ -669,14 +689,6 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "matches_venue_time_unique": {
-          "name": "matches_venue_time_unique",
-          "columns": [
-            "venue_id",
-            "scheduled_time"
-          ],
-          "nullsNotDistinct": false
-        },
         "matches_referee_time_unique": {
           "name": "matches_referee_time_unique",
           "columns": [
@@ -709,14 +721,13 @@
           "name": "team_name",
           "type": "varchar(100)",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "status": {
           "name": "status",
           "type": "varchar(20)",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
+          "notNull": false
         }
       },
       "indexes": {},
@@ -755,6 +766,10 @@
         "members_status_valid": {
           "name": "members_status_valid",
           "value": "\"member\".\"status\" IN ('pending','accepted')"
+        },
+        "members_team_status_together": {
+          "name": "members_team_status_together",
+          "value": "(\"member\".\"team_name\" IS NULL) = (\"member\".\"status\" IS NULL)"
         }
       },
       "isRLSEnabled": false
@@ -868,12 +883,19 @@
           "primaryKey": true,
           "notNull": true
         },
-        "rating": {
-          "name": "rating",
+        "points": {
+          "name": "points",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "default": 1000
+          "default": 0
+        },
+        "rank": {
+          "name": "rank",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         }
       },
       "indexes": {},
@@ -890,15 +912,28 @@
           ],
           "onUpdate": "cascade",
           "onDelete": "cascade"
+        },
+        "player_rank_rank_rank_id_fk": {
+          "name": "player_rank_rank_rank_id_fk",
+          "tableFrom": "player",
+          "columnsFrom": [
+            "rank"
+          ],
+          "tableTo": "rank",
+          "columnsTo": [
+            "rank_id"
+          ],
+          "onUpdate": "cascade",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "players_rating_nonneg": {
-          "name": "players_rating_nonneg",
-          "value": "\"player\".\"rating\" >= 0"
+        "players_points_nonneg": {
+          "name": "players_points_nonneg",
+          "value": "\"player\".\"points\" >= 0"
         }
       },
       "isRLSEnabled": false
@@ -941,6 +976,61 @@
         "prizes_amount_nonneg": {
           "name": "prizes_amount_nonneg",
           "value": "\"prize\".\"amount\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.rank": {
+      "name": "rank",
+      "schema": "",
+      "columns": {
+        "rank_id": {
+          "name": "rank_id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "rank_name": {
+          "name": "rank_name",
+          "type": "varchar(50)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "required_points": {
+          "name": "required_points",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "rank_rank_name_unique": {
+          "name": "rank_rank_name_unique",
+          "columns": [
+            "rank_name"
+          ],
+          "nullsNotDistinct": false
+        },
+        "rank_required_points_unique": {
+          "name": "rank_required_points_unique",
+          "columns": [
+            "required_points"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "rank_id_pos": {
+          "name": "rank_id_pos",
+          "value": "\"rank\".\"rank_id\" > 0"
+        },
+        "rank_points_nonneg": {
+          "name": "rank_points_nonneg",
+          "value": "\"rank\".\"required_points\" >= 0"
         }
       },
       "isRLSEnabled": false
@@ -1210,12 +1300,19 @@
           "primaryKey": false,
           "notNull": true
         },
-        "rating": {
-          "name": "rating",
+        "points": {
+          "name": "points",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "default": 1000
+          "default": 0
+        },
+        "rank": {
+          "name": "rank",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         },
         "alliance_name": {
           "name": "alliance_name",
@@ -1226,6 +1323,19 @@
       },
       "indexes": {},
       "foreignKeys": {
+        "team_rank_rank_rank_id_fk": {
+          "name": "team_rank_rank_rank_id_fk",
+          "tableFrom": "team",
+          "columnsFrom": [
+            "rank"
+          ],
+          "tableTo": "rank",
+          "columnsTo": [
+            "rank_id"
+          ],
+          "onUpdate": "cascade",
+          "onDelete": "no action"
+        },
         "team_alliance_name_alliance_alliance_name_fk": {
           "name": "team_alliance_name_alliance_alliance_name_fk",
           "tableFrom": "team",
@@ -1244,9 +1354,9 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "teams_rating_nonneg": {
-          "name": "teams_rating_nonneg",
-          "value": "\"team\".\"rating\" >= 0"
+        "teams_points_nonneg": {
+          "name": "teams_points_nonneg",
+          "value": "\"team\".\"points\" >= 0"
         }
       },
       "isRLSEnabled": false
@@ -1350,6 +1460,73 @@
       },
       "isRLSEnabled": false
     },
+    "public.tournament_prerequisites": {
+      "name": "tournament_prerequisites",
+      "schema": "",
+      "columns": {
+        "main_tournament": {
+          "name": "main_tournament",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sub_tournament": {
+          "name": "sub_tournament",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "min_placement": {
+          "name": "min_placement",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "tournament_prerequisites_main_tournament_tournament_tournament_id_fk": {
+          "name": "tournament_prerequisites_main_tournament_tournament_tournament_id_fk",
+          "tableFrom": "tournament_prerequisites",
+          "columnsFrom": [
+            "main_tournament"
+          ],
+          "tableTo": "tournament",
+          "columnsTo": [
+            "tournament_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "tournament_prerequisites_sub_tournament_tournament_tournament_id_fk": {
+          "name": "tournament_prerequisites_sub_tournament_tournament_tournament_id_fk",
+          "tableFrom": "tournament_prerequisites",
+          "columnsFrom": [
+            "sub_tournament"
+          ],
+          "tableTo": "tournament",
+          "columnsTo": [
+            "tournament_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "prereq_distinct": {
+          "name": "prereq_distinct",
+          "value": "\"tournament_prerequisites\".\"main_tournament\" <> \"tournament_prerequisites\".\"sub_tournament\""
+        },
+        "prereq_min_placement": {
+          "name": "prereq_min_placement",
+          "value": "\"tournament_prerequisites\".\"min_placement\" BETWEEN 1 AND 3"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.prizes_in_tournament": {
       "name": "prizes_in_tournament",
       "schema": "",
@@ -1419,6 +1596,13 @@
         }
       },
       "uniqueConstraints": {
+        "tournament_prizes_unique_prize": {
+          "name": "tournament_prizes_unique_prize",
+          "columns": [
+            "prize_id"
+          ],
+          "nullsNotDistinct": false
+        },
         "tournament_prizes_unique_placement": {
           "name": "tournament_prizes_unique_placement",
           "columns": [
@@ -1486,7 +1670,7 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "default": 0
+          "default": 1
         },
         "sponsor_id": {
           "name": "sponsor_id",
@@ -1503,6 +1687,19 @@
       },
       "indexes": {},
       "foreignKeys": {
+        "tournament_minimum_rank_rank_rank_id_fk": {
+          "name": "tournament_minimum_rank_rank_rank_id_fk",
+          "tableFrom": "tournament",
+          "columnsFrom": [
+            "minimum_rank"
+          ],
+          "tableTo": "rank",
+          "columnsTo": [
+            "rank_id"
+          ],
+          "onUpdate": "cascade",
+          "onDelete": "no action"
+        },
         "tournament_sponsor_id_sponsor_sponsor_id_fk": {
           "name": "tournament_sponsor_id_sponsor_sponsor_id_fk",
           "tableFrom": "tournament",

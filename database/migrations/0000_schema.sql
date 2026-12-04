@@ -28,10 +28,11 @@ CREATE TABLE "alliance_tournament" (
 CREATE TABLE "alliance" (
 	"alliance_name" varchar(100) PRIMARY KEY NOT NULL,
 	"founding_date" date NOT NULL,
-	"rating" integer DEFAULT 1000 NOT NULL,
+	"points" integer DEFAULT 0 NOT NULL,
+	"rank" integer DEFAULT 1 NOT NULL,
 	"leading_team" varchar(100) NOT NULL,
 	CONSTRAINT "alliance_leading_team_unique" UNIQUE("leading_team"),
-	CONSTRAINT "alliances_rating_nonneg" CHECK ("alliance"."rating" >= 0)
+	CONSTRAINT "alliances_points_nonneg" CHECK ("alliance"."points" >= 0)
 );
 --> statement-breakpoint
 CREATE TABLE "banned_users" (
@@ -76,16 +77,16 @@ CREATE TABLE "match" (
 	"venue_id" integer NOT NULL,
 	"referee_id" integer NOT NULL,
 	"game" varchar(100) NOT NULL,
-	CONSTRAINT "matches_venue_time_unique" UNIQUE("venue_id","scheduled_time"),
 	CONSTRAINT "matches_referee_time_unique" UNIQUE("referee_id","scheduled_time"),
 	CONSTRAINT "matches_round_pos" CHECK ("match"."round" > 0)
 );
 --> statement-breakpoint
 CREATE TABLE "member" (
 	"username" varchar(50) PRIMARY KEY NOT NULL,
-	"team_name" varchar(100) NOT NULL,
-	"status" varchar(20) DEFAULT 'pending' NOT NULL,
-	CONSTRAINT "members_status_valid" CHECK ("member"."status" IN ('pending','accepted'))
+	"team_name" varchar(100),
+	"status" varchar(20),
+	CONSTRAINT "members_status_valid" CHECK ("member"."status" IN ('pending','accepted')),
+	CONSTRAINT "members_team_status_together" CHECK (("member"."team_name" IS NULL) = ("member"."status" IS NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "organizer" (
@@ -101,8 +102,9 @@ CREATE TABLE "players_in_match" (
 --> statement-breakpoint
 CREATE TABLE "player" (
 	"username" varchar(50) PRIMARY KEY NOT NULL,
-	"rating" integer DEFAULT 1000 NOT NULL,
-	CONSTRAINT "players_rating_nonneg" CHECK ("player"."rating" >= 0)
+	"points" integer DEFAULT 0 NOT NULL,
+	"rank" integer DEFAULT 1 NOT NULL,
+	CONSTRAINT "players_points_nonneg" CHECK ("player"."points" >= 0)
 );
 --> statement-breakpoint
 CREATE TABLE "prize" (
@@ -111,6 +113,16 @@ CREATE TABLE "prize" (
 	"amount" numeric(12, 2) NOT NULL,
 	"description" text,
 	CONSTRAINT "prizes_amount_nonneg" CHECK ("prize"."amount" >= 0)
+);
+--> statement-breakpoint
+CREATE TABLE "rank" (
+	"rank_id" integer PRIMARY KEY NOT NULL,
+	"rank_name" varchar(50) NOT NULL,
+	"required_points" integer NOT NULL,
+	CONSTRAINT "rank_rank_name_unique" UNIQUE("rank_name"),
+	CONSTRAINT "rank_required_points_unique" UNIQUE("required_points"),
+	CONSTRAINT "rank_id_pos" CHECK ("rank"."rank_id" > 0),
+	CONSTRAINT "rank_points_nonneg" CHECK ("rank"."required_points" >= 0)
 );
 --> statement-breakpoint
 CREATE TABLE "referee" (
@@ -149,9 +161,10 @@ CREATE TABLE "team_tournament" (
 CREATE TABLE "team" (
 	"team_name" varchar(100) PRIMARY KEY NOT NULL,
 	"founding_date" date NOT NULL,
-	"rating" integer DEFAULT 1000 NOT NULL,
+	"points" integer DEFAULT 0 NOT NULL,
+	"rank" integer DEFAULT 1 NOT NULL,
 	"alliance_name" varchar(100),
-	CONSTRAINT "teams_rating_nonneg" CHECK ("team"."rating" >= 0)
+	CONSTRAINT "teams_points_nonneg" CHECK ("team"."points" >= 0)
 );
 --> statement-breakpoint
 CREATE TABLE "teams_in_match" (
@@ -163,12 +176,21 @@ CREATE TABLE "teams_in_match" (
 	CONSTRAINT "teams_in_match_winner_valid" CHECK ("teams_in_match"."winner" IS NULL OR "teams_in_match"."winner" IN ("teams_in_match"."team1", "teams_in_match"."team2"))
 );
 --> statement-breakpoint
+CREATE TABLE "tournament_prerequisites" (
+	"main_tournament" integer NOT NULL,
+	"sub_tournament" integer PRIMARY KEY NOT NULL,
+	"min_placement" integer NOT NULL,
+	CONSTRAINT "prereq_distinct" CHECK ("tournament_prerequisites"."main_tournament" <> "tournament_prerequisites"."sub_tournament"),
+	CONSTRAINT "prereq_min_placement" CHECK ("tournament_prerequisites"."min_placement" BETWEEN 1 AND 3)
+);
+--> statement-breakpoint
 CREATE TABLE "prizes_in_tournament" (
 	"tournament_id" integer NOT NULL,
 	"prize_id" integer NOT NULL,
 	"placement" integer NOT NULL,
 	"status" varchar(20) DEFAULT 'pending' NOT NULL,
 	CONSTRAINT "prizes_in_tournament_tournament_id_prize_id_pk" PRIMARY KEY("tournament_id","prize_id"),
+	CONSTRAINT "tournament_prizes_unique_prize" UNIQUE("prize_id"),
 	CONSTRAINT "tournament_prizes_unique_placement" UNIQUE("tournament_id","placement"),
 	CONSTRAINT "tp_placement_top3" CHECK ("prizes_in_tournament"."placement" BETWEEN 1 AND 3),
 	CONSTRAINT "tp_status_valid" CHECK ("prizes_in_tournament"."status" IN ('pending','distributed'))
@@ -181,7 +203,7 @@ CREATE TABLE "tournament" (
 	"end_date" date NOT NULL,
 	"number_of_stages" integer NOT NULL,
 	"country" varchar(60) NOT NULL,
-	"minimum_rank" integer DEFAULT 0 NOT NULL,
+	"minimum_rank" integer DEFAULT 1 NOT NULL,
 	"sponsor_id" integer NOT NULL,
 	"organizer_name" varchar(50) NOT NULL,
 	CONSTRAINT "tournaments_dates_valid" CHECK ("tournament"."end_date" >= "tournament"."start_date"),
@@ -211,6 +233,7 @@ ALTER TABLE "alliances_in_tournament" ADD CONSTRAINT "alliances_in_tournament_al
 ALTER TABLE "games_in_alliance_tournament" ADD CONSTRAINT "games_in_alliance_tournament_tournament_id_alliance_tournament_tournament_id_fk" FOREIGN KEY ("tournament_id") REFERENCES "public"."alliance_tournament"("tournament_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "games_in_alliance_tournament" ADD CONSTRAINT "games_in_alliance_tournament_game_name_game_game_name_fk" FOREIGN KEY ("game_name") REFERENCES "public"."game"("game_name") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "alliance_tournament" ADD CONSTRAINT "alliance_tournament_tournament_id_tournament_tournament_id_fk" FOREIGN KEY ("tournament_id") REFERENCES "public"."tournament"("tournament_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "alliance" ADD CONSTRAINT "alliance_rank_rank_rank_id_fk" FOREIGN KEY ("rank") REFERENCES "public"."rank"("rank_id") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "alliance" ADD CONSTRAINT "alliance_leading_team_team_team_name_fk" FOREIGN KEY ("leading_team") REFERENCES "public"."team"("team_name") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "banned_users" ADD CONSTRAINT "banned_users_username_users_username_fk" FOREIGN KEY ("username") REFERENCES "public"."users"("username") ON DELETE cascade ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "banned_users" ADD CONSTRAINT "banned_users_admin_name_admin_username_fk" FOREIGN KEY ("admin_name") REFERENCES "public"."admin"("username") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
@@ -228,17 +251,22 @@ ALTER TABLE "organizer" ADD CONSTRAINT "organizer_username_users_username_fk" FO
 ALTER TABLE "players_in_match" ADD CONSTRAINT "players_in_match_match_id_match_match_id_fk" FOREIGN KEY ("match_id") REFERENCES "public"."match"("match_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "players_in_match" ADD CONSTRAINT "players_in_match_username_player_username_fk" FOREIGN KEY ("username") REFERENCES "public"."player"("username") ON DELETE cascade ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "player" ADD CONSTRAINT "player_username_users_username_fk" FOREIGN KEY ("username") REFERENCES "public"."users"("username") ON DELETE cascade ON UPDATE cascade;--> statement-breakpoint
+ALTER TABLE "player" ADD CONSTRAINT "player_rank_rank_rank_id_fk" FOREIGN KEY ("rank") REFERENCES "public"."rank"("rank_id") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "referee" ADD CONSTRAINT "referee_game_game_game_name_fk" FOREIGN KEY ("game") REFERENCES "public"."game"("game_name") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "teams_in_tournament" ADD CONSTRAINT "teams_in_tournament_tournament_id_team_tournament_tournament_id_fk" FOREIGN KEY ("tournament_id") REFERENCES "public"."team_tournament"("tournament_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "teams_in_tournament" ADD CONSTRAINT "teams_in_tournament_team_name_team_team_name_fk" FOREIGN KEY ("team_name") REFERENCES "public"."team"("team_name") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "team_tournament" ADD CONSTRAINT "team_tournament_tournament_id_tournament_tournament_id_fk" FOREIGN KEY ("tournament_id") REFERENCES "public"."tournament"("tournament_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "team_tournament" ADD CONSTRAINT "team_tournament_game_name_game_game_name_fk" FOREIGN KEY ("game_name") REFERENCES "public"."game"("game_name") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
+ALTER TABLE "team" ADD CONSTRAINT "team_rank_rank_rank_id_fk" FOREIGN KEY ("rank") REFERENCES "public"."rank"("rank_id") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "team" ADD CONSTRAINT "team_alliance_name_alliance_alliance_name_fk" FOREIGN KEY ("alliance_name") REFERENCES "public"."alliance"("alliance_name") ON DELETE set null ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "teams_in_match" ADD CONSTRAINT "teams_in_match_match_id_match_match_id_fk" FOREIGN KEY ("match_id") REFERENCES "public"."match"("match_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "teams_in_match" ADD CONSTRAINT "teams_in_match_team1_team_team_name_fk" FOREIGN KEY ("team1") REFERENCES "public"."team"("team_name") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "teams_in_match" ADD CONSTRAINT "teams_in_match_team2_team_team_name_fk" FOREIGN KEY ("team2") REFERENCES "public"."team"("team_name") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "teams_in_match" ADD CONSTRAINT "teams_in_match_winner_team_team_name_fk" FOREIGN KEY ("winner") REFERENCES "public"."team"("team_name") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
+ALTER TABLE "tournament_prerequisites" ADD CONSTRAINT "tournament_prerequisites_main_tournament_tournament_tournament_id_fk" FOREIGN KEY ("main_tournament") REFERENCES "public"."tournament"("tournament_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "tournament_prerequisites" ADD CONSTRAINT "tournament_prerequisites_sub_tournament_tournament_tournament_id_fk" FOREIGN KEY ("sub_tournament") REFERENCES "public"."tournament"("tournament_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "prizes_in_tournament" ADD CONSTRAINT "prizes_in_tournament_tournament_id_tournament_tournament_id_fk" FOREIGN KEY ("tournament_id") REFERENCES "public"."tournament"("tournament_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "prizes_in_tournament" ADD CONSTRAINT "prizes_in_tournament_prize_id_prize_prize_id_fk" FOREIGN KEY ("prize_id") REFERENCES "public"."prize"("prize_id") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
+ALTER TABLE "tournament" ADD CONSTRAINT "tournament_minimum_rank_rank_rank_id_fk" FOREIGN KEY ("minimum_rank") REFERENCES "public"."rank"("rank_id") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "tournament" ADD CONSTRAINT "tournament_sponsor_id_sponsor_sponsor_id_fk" FOREIGN KEY ("sponsor_id") REFERENCES "public"."sponsor"("sponsor_id") ON DELETE no action ON UPDATE cascade;--> statement-breakpoint
 ALTER TABLE "tournament" ADD CONSTRAINT "tournament_organizer_name_organizer_username_fk" FOREIGN KEY ("organizer_name") REFERENCES "public"."organizer"("username") ON DELETE no action ON UPDATE cascade;
