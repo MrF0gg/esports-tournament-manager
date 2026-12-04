@@ -79,17 +79,17 @@ Role `player`; leadership is checked by the server.
 | `DELETE /organizer/tournaments/:id` | | cancels if no match has a result |
 | `GET /organizer/registrations` | | pending registrations |
 | `POST /organizer/registrations/decision` | `tournamentId, participant, approve` | |
-| `POST /organizer/brackets` | `tournamentId, start` | `matchesCreated`, one round per call |
-| `POST /organizer/matches` | `tournamentId, name, time, round, venueId, refereeId, game, team1, team2` | `matchId` |
-| `PUT /organizer/matches/:id` | `time?, venueId?, refereeId?` | unplayed matches |
-| `DELETE /organizer/matches/:id` | | unplayed match of the latest round |
-| `GET /organizer/available-referees` | `?game&time` | `id, name, certificationLevel` |
-| `GET /organizer/available-venues` | `?country&time` | `id, name, country, city` |
+| `PUT /organizer/matches/:id` | `venueId?, refereeId?` | unplayed matches |
 | `POST /organizer/match-results` | `matchId, winner` | |
 | `GET /organizer/disputes` (list) | | disputes on own tournaments |
 | `POST /organizer/disputes/decision` | `leader, matchId, uphold` | |
 | `POST /organizer/standings` | `tournamentId` | |
 | `POST /organizer/distribute-prizes` | `tournamentId` | |
+
+**Brackets are automatic.** A tournament has 2^stages places. Approving the last one draws round 1 by seeding (points);
+recording the last result of a round draws the next. Round 1 is on the start date and the final on the end date, from
+12:00 UTC. A free venue and referee are filled in, and the organizer can change them. Upholding a dispute redraws later
+rounds if none of their matches has a result. Dates cannot change once matches exist.
 
 ## Admin
 | Method and path | Body | Returns / effect |

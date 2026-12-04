@@ -137,7 +137,7 @@ await ok("leader accepts", "/leader/join-requests/decision", { player: mate, app
 await ok("create alliance", "/leader/alliances", { alliance: `Alliance ${stamp}` }, leadToken);
 const base = { startDate: "2999-01-01", endDate: "2999-01-03", stages: 1, country: "Egypt", minimumRank: 1, sponsorId: 1, prizes: [{ type: "Cash", amount: 300 }, { type: "Physical", description: "Headsets" }] };
 const tt = await ok("create team tournament", "/organizer/tournaments", { ...base, name: "T", games: ["Valorant"] }, orgMena);
-const at = await ok("create alliance tournament", "/organizer/tournaments", { ...base, name: "A", games: ["Valorant", "Dota 2", "Counter-Strike 2"] }, orgMena);
+const at = await ok("create alliance tournament", "/organizer/tournaments", { ...base, startDate: "2999-03-01", endDate: "2999-03-03", name: "A", games: ["Valorant", "Dota 2", "Counter-Strike 2"] }, orgMena);
 await bad("tournament without prizes", "/organizer/tournaments", { ...base, name: "N", games: ["Valorant"], prizes: [] }, orgMena, 400);
 const quali = { type: "Qualification", description: "Spot in T" };
 const subT = { ...base, name: "Q", games: ["Valorant"], startDate: "2998-01-01", endDate: "2998-01-02", prizes: [quali] };
@@ -197,10 +197,10 @@ for (const [i, [, token]] of sides.entries()) {
   await ok("approve side " + i, "/organizer/registrations/decision",
     { tournamentId: rl.tournamentId, participant: i === 0 ? team : team2, approve: true }, orgMena);
 }
-// seeded ids: venue 6 is online, referee 6 is a Rocket League referee
-const game = { tournamentId: rl.tournamentId, name: "Final", time: "2999-01-02T12:00:00", round: 1, venueId: 6, refereeId: 6, game: "Rocket League", team1: team, team2 };
-await bad("schedule with unregistered team", "/organizer/matches", { ...game, team2: "Cairo Phantoms" }, orgMena);
-const match = await ok("schedule match", "/organizer/matches", game, orgMena);
+const drawn = (await req("GET", `/matches?tournamentId=${rl.tournamentId}`)).body;
+check("filling the last place draws the match", drawn.length === 1 && drawn[0].round === 1 && drawn[0].scheduledTime.startsWith("2999-01-01") &&
+  drawn[0].venueName && drawn[0].refereeName, JSON.stringify(drawn));
+const match = { matchId: drawn[0]?.id };
 await bad("lineup of wrong size", "/leader/lineups", { matchId: match.matchId, players: [lead] }, leadToken);
 await bad("lineup with outsider", "/leader/lineups", { matchId: match.matchId, players: [lead, mate, other] }, leadToken);
 for (const [i, [, token, , lineup]] of sides.entries()) {
@@ -221,9 +221,8 @@ await bad("standings are final after prizes", "/organizer/standings", { tourname
 await ok("approve own team", "/organizer/registrations/decision", { tournamentId: tt.tournamentId, participant: team, approve: true }, orgMena);
 await ok("second team registers", "/leader/registrations", { tournamentId: tt.tournamentId }, await login(sides[1][3][1], "Passw0rd!1"));
 await ok("approve second team", "/organizer/registrations/decision", { tournamentId: tt.tournamentId, participant: team2, approve: true }, orgMena);
-r = await req("POST", "/organizer/brackets", { tournamentId: tt.tournamentId, start: "2999-01-01T10:00:00" }, orgMena);
-check("generate bracket reports the matches created", r.status === 200 && r.body.matchesCreated === 1, JSON.stringify(r));
-await bad("bracket needs two participants", "/organizer/brackets", { tournamentId: at.tournamentId, start: "2999-01-01T20:00:00" }, orgMena);
+r = await req("GET", `/matches?tournamentId=${tt.tournamentId}`);
+check("full team tournament has its match", r.body.length === 1, JSON.stringify(r));
 const short = await req("GET", "/leader/short-lineups", null, leadToken);
 check("leader sees short lineups", short.status === 200 && Array.isArray(short.body), JSON.stringify(short));
 r = await req("POST", "/admin/venues", { venue_name: "V" + stamp, country: "Egypt", city: "Cairo", street: "S" }, admin);
@@ -253,8 +252,8 @@ const auth = { headers: { Authorization: `Bearer ${admin}` } };
 r = await raw("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{bad" });
 check("invalid JSON -> 400", r.status === 400, JSON.stringify(r.body));
 check("unknown route -> 404", (await raw("/nope")).status === 404);
-r = await req("POST", "/organizer/matches", { tournamentId: "abc" }, orgMena);
-check("validation lists the bad fields", r.status === 400 && /tournamentId must/.test(r.body.error) && /team1 is required/.test(r.body.error), JSON.stringify(r));
+r = await req("POST", "/organizer/match-results", { matchId: "abc" }, orgMena);
+check("validation lists the bad fields", r.status === 400 && /matchId must/.test(r.body.error) && /winner is required/.test(r.body.error), JSON.stringify(r));
 r = await req("POST", "/admin/admins", { username: `weak_${stamp}`, email: `weak_${stamp}@x.com`, password: "short" }, admin);
 check("weak admin password -> 400", r.status === 400);
 r = await raw("/tournaments?_start=0&_end=3&_sort=tournamentName&_order=desc");
@@ -423,7 +422,6 @@ const nile = await login("Ahmed_Nasr", "Password123!");
 await status("second alliance registers", "POST", "/leader/registrations", nile, 200, { tournamentId: at.tournamentId });
 await status("approve second alliance", "POST", "/organizer/registrations/decision", orgMena, 200,
   { tournamentId: at.tournamentId, participant: "Nile Federation", approve: true });
-await status("alliance bracket", "POST", "/organizer/brackets", orgMena, 200, { tournamentId: at.tournamentId, start: "2999-01-01T20:00:00" });
 body = await status("alliance matches", "GET", "/leader/alliance-matches", leadToken, 200);
 check("our team and alternatives", body.length === 3 && body.every((m) => m.ourTeam && Array.isArray(m.otherTeams)), JSON.stringify(body).slice(0, 300));
 const swap = body.find((m) => m.otherTeams.length);
@@ -442,13 +440,6 @@ body = await status("organizer disputes", "GET", "/organizer/disputes?status=uph
 check("resolved dispute listed", body.some((d) => d.matchId === 29), JSON.stringify(body).slice(0, 300));
 await status("player cannot read organizer data", "GET", "/organizer/disputes", leadToken, 403);
 
-const refs = async (time) => (await req("GET", `/organizer/available-referees?game=${enc("Rocket League")}&time=${time}`, null, orgMena)).body;
-check("busy referee is left out", !(await refs("2999-01-02T12:30:00")).some((x) => x.id === 6));
-check("free referee is offered", (await refs("2999-01-02T14:00:00")).some((x) => x.id === 6 && x.certificationLevel));
-body = await status("available venues", "GET", "/organizer/available-venues?country=Egypt&time=2999-01-02T12:00:00", orgMena, 200);
-check("online venue always offered", body.some((v) => v.id === 6) && body.every((v) => ["Egypt", "Online"].includes(v.country)), JSON.stringify(body).slice(0, 300));
-await status("missing query -> 400", "GET", "/organizer/available-venues", orgMena, 400);
-
 await status("edit own tournament", "PUT", `/organizer/tournaments/${nt.tournamentId}`, orgMena, 200, { name: "Renamed " + stamp, endDate: "2998-06-04" });
 check("edit applied", (await req("GET", `/tournaments/${nt.tournamentId}`)).body.endDate === "2998-06-04");
 await status("edit someone else's", "PUT", `/organizer/tournaments/${nt.tournamentId}`, orgEuro, 403, { name: "x" });
@@ -462,16 +453,13 @@ await status("cancel a finished tournament", "DELETE", "/organizer/tournaments/1
 await status("cancel a main tournament with qualifiers", "DELETE", `/organizer/tournaments/${tt.tournamentId}`, orgMena, 409);
 
 const atMatches = (await req("GET", `/matches?tournamentId=${at.tournamentId}`)).body;
-await status("move onto a booked slot", "PUT", `/organizer/matches/${atMatches[1].id}`, orgMena, 409,
-  { time: atMatches[0].scheduledTime, venueId: atMatches[0].venueId, refereeId: atMatches[0].refereeId });
-await status("move own match", "PUT", `/organizer/matches/${match.matchId}`, orgMena, 200, { time: "2999-01-02T15:00:00Z" });
-check("new time saved", (await req("GET", `/matches/${match.matchId}`)).body.scheduledTime === "2999-01-02T15:00:00.000Z");
-await status("move outside the tournament", "PUT", `/organizer/matches/${match.matchId}`, orgMena, 409, { time: "2999-02-01T15:00:00Z" });
-await status("move someone else's match", "PUT", `/organizer/matches/${match.matchId}`, orgEuro, 403, { time: "2999-01-02T16:00:00Z" });
+check("alliance matches drawn, one per game", atMatches.length === 3, JSON.stringify(atMatches));
+await status("change onto a taken referee or wrong game", "PUT", `/organizer/matches/${atMatches[1].id}`, orgMena, 409, { refereeId: 6 });
+await status("change the venue", "PUT", `/organizer/matches/${match.matchId}`, orgMena, 200, { venueId: 6 });
+await status("the time cannot be chosen", "PUT", `/organizer/matches/${match.matchId}`, orgMena, 400, { time: "2999-01-02T15:00:00Z" });
+await status("change someone else's match", "PUT", `/organizer/matches/${match.matchId}`, orgEuro, 403, { venueId: 6 });
 await status("change a finished match", "PUT", "/organizer/matches/1", orgMena, 409, { venueId: 6 });
-await status("remove a finished match", "DELETE", "/organizer/matches/1", orgMena, 409);
-await status("remove an unplayed match", "DELETE", `/organizer/matches/${match.matchId}`, orgMena, 200);
-await status("removed match is gone", "GET", `/matches/${match.matchId}`, null, 404);
+await status("dates are fixed once drawn", "PUT", `/organizer/tournaments/${at.tournamentId}`, orgMena, 409, { endDate: "2999-01-05" });
 
 // ---------- admin: referees and bans ----------
 body = await status("add referee", "POST", "/admin/referees", admin, 201,

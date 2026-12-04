@@ -110,12 +110,8 @@ No login needed. Contact emails, passwords and ban details are never returned. L
 | [x] | `DELETE /organizer/tournaments/:id` | Cancel before any match is played |
 | [x] | `GET /organizer/registrations` | Pending registrations for own tournaments |
 | [x] | `POST /organizer/registrations/decision` | `sp_decide_registration` |
-| [x] | `POST /organizer/brackets` | `sp_generate_bracket`, one call per round |
-| [x] | `POST /organizer/matches` | `sp_schedule_match` (do not mix with generated brackets) |
-| [x] | `PUT /organizer/matches/:id` | Change time, venue or referee |
-| [x] | `DELETE /organizer/matches/:id` | Remove an unplayed match |
-| [x] | `GET /organizer/available-referees?game&time` | Free referees with certification level |
-| [x] | `GET /organizer/available-venues?country&time` | Free venues |
+| [x] | Brackets | Automatic: drawn by seeding when all 2^stages places are approved; next rounds after results |
+| [x] | `PUT /organizer/matches/:id` | Change venue or referee |
 | [x] | `POST /organizer/match-results` | `sp_record_match_result` |
 | [x] | `GET /organizer/disputes` | Disputes on own tournaments |
 | [x] | `POST /organizer/disputes/decision` | `sp_resolve_dispute` |

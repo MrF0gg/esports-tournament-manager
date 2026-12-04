@@ -4,7 +4,7 @@ import { many } from "../lib/db.js";
 import { ApiError, handle } from "../lib/errors.js";
 import { list } from "../lib/list.js";
 import { callProcedure, procedureRoute } from "../lib/procedure.js";
-import { array, bool, date, dateTime, int, oneOf, optional, parse, pathId, str, type Rule } from "../lib/validate.js";
+import { array, bool, date, int, oneOf, optional, parse, pathId, str, type Rule } from "../lib/validate.js";
 import { currentUser, requireAuth } from "../middleware/auth.js";
 import { tournamentSelect } from "./tournaments.js";
 
@@ -54,23 +54,6 @@ organizerRouter.post("/organizer/tournaments", organizer, handle(async (req) => 
   return { tournamentId: out.p_tournament };
 }));
 
-organizerRouter.post("/organizer/matches", organizer, handle(async (req) => {
-  const b = parse({
-    tournamentId: int(), name: str(150), time: dateTime, round: int(1, 10), venueId: int(), refereeId: int(),
-    game: str(100), team1: str(100), team2: str(100),
-  }, req.body);
-  if (b.team1 === b.team2) throw new ApiError(400, "team1 and team2 must be different");
-  const out = await callProcedure("sp_schedule_match",
-    [currentUser(req).username, b.tournamentId, b.name, b.time, b.round, b.venueId, b.refereeId, b.game, b.team1, b.team2, null]);
-  return { matchId: out.p_match };
-}));
-
-organizerRouter.post("/organizer/brackets", organizer, handle(async (req) => {
-  const b = parse({ tournamentId: int(), start: dateTime }, req.body);
-  const out = await callProcedure("sp_generate_bracket", [currentUser(req).username, b.tournamentId, b.start, null]);
-  return { matchesCreated: out.p_created };
-}));
-
 // ---------- reads: own tournaments and what is waiting on them ----------
 organizerRouter.get("/organizer/tournaments", organizer, handle((req, res) => list(req, res, `
   SELECT x.*,
@@ -110,29 +93,6 @@ organizerRouter.get("/organizer/disputes", organizer, handle((req, res) => list(
    WHERE t.organizer_name = $1`,
   ["date", "status", "tournamentName", "matchName", "leaderName"], "-date", [currentUser(req).username])));
 
-// a match lasts one hour: anything starting less than an hour before or after overlaps ($1 is the time)
-const overlaps = `m.scheduled_time > $1::timestamp - interval '1 hour' AND m.scheduled_time < $1::timestamp + interval '1 hour'`;
-
-organizerRouter.get("/organizer/available-referees", organizer, handle((req) => {
-  const q = parse({ game: str(100), time: dateTime }, req.query);
-  return many(`
-    SELECT r.referee_id AS "id", r.referee_name AS "name", r.certification_level AS "certificationLevel"
-      FROM referee r
-     WHERE r.game = $2 AND NOT EXISTS (SELECT 1 FROM "match" m WHERE m.referee_id = r.referee_id AND ${overlaps})
-     ORDER BY r.certification_level DESC, r.referee_name`, [q.time, q.game]);
-}));
-
-// online venues can host any number of matches
-organizerRouter.get("/organizer/available-venues", organizer, handle((req) => {
-  const q = parse({ country: str(60), time: dateTime }, req.query);
-  return many(`
-    SELECT v.venue_id AS "id", v.venue_name AS "name", v.country, v.city
-      FROM venue v
-     WHERE v.country = 'Online'
-        OR (v.country = $2 AND NOT EXISTS (SELECT 1 FROM "match" m WHERE m.venue_id = v.venue_id AND ${overlaps}))
-     ORDER BY v.venue_name`, [q.time, q.country]);
-}));
-
 // ---------- edits and cancellations (the procedures check ownership) ----------
 const requireChange = (body: object) => {
   if (Object.values(body).every((v) => v === undefined)) throw new ApiError(400, "Nothing to change");
@@ -153,12 +113,8 @@ organizerRouter.delete("/organizer/tournaments/:id", organizer, handle(async (re
 }));
 
 organizerRouter.put("/organizer/matches/:id", organizer, handle(async (req) => {
-  const b = parse({ time: optional(dateTime), venueId: optional(int()), refereeId: optional(int()) }, req.body);
+  const b = parse({ venueId: optional(int()), refereeId: optional(int()) }, req.body);
   requireChange(b);
-  await callProcedure("sp_update_match", [currentUser(req).username, pathId(req.params.id), b.time ?? null, b.venueId ?? null,
-    b.refereeId ?? null]);
+  await callProcedure("sp_update_match", [currentUser(req).username, pathId(req.params.id), b.venueId ?? null, b.refereeId ?? null]);
 }));
 
-organizerRouter.delete("/organizer/matches/:id", organizer, handle(async (req) => {
-  await callProcedure("sp_delete_match", [currentUser(req).username, pathId(req.params.id)]);
-}));

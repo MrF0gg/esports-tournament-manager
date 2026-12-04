@@ -32,7 +32,7 @@ function CreateTournament({ run }: { run: Run }) {
             { name: "name", label: "Name" },
             { name: "startDate", label: "Starts", type: "date" },
             { name: "endDate", label: "Ends", type: "date" },
-            { name: "stages", label: "Stages", type: "number" },
+            { name: "stages", label: "Stages (3 = 8 places)", type: "number" },
             { name: "country", label: "Country" },
             { name: "minimumRank", label: "Minimum rank", options: named(ranks) },
             { name: "sponsorId", label: "Sponsor", options: named(sponsors) },
@@ -51,7 +51,6 @@ function CreateTournament({ run }: { run: Run }) {
 }
 
 function ManageTournament({ id, run }: { id: number; run: Run }) {
-  const [slot, setSlot] = useState<{ time: string; game: string; country: string }>();
   return (
     <Get path={`/tournaments/${id}`}>{(t) => (
       <div style={{ border: "2px solid #888", padding: 12 }}>
@@ -69,8 +68,7 @@ function ManageTournament({ id, run }: { id: number; run: Run }) {
         <Button label="Cancel tournament" onClick={() => run("DELETE", `/organizer/tournaments/${id}`)} />
         <Button label="Calculate standings" onClick={() => run("POST", "/organizer/standings", { tournamentId: id })} />
         <Button label="Distribute prizes" onClick={() => run("POST", "/organizer/distribute-prizes", { tournamentId: id })} />
-        <Form title="Bracket:" submit="Generate next round" fields={[{ name: "start", label: "First match", type: "datetime-local" }]}
-          onSubmit={(v) => run("POST", "/organizer/brackets", { tournamentId: id, ...v })} />
+        <p><i>Matches are drawn by seeding as soon as all places (2 to the power of the stages) are approved.</i></p>
 
         <h4>Matches</h4>
         <Get path="/venues?_end=500">{(venues) => (<Get path="/referees?_end=500">{(referees) => (
@@ -84,44 +82,16 @@ function ManageTournament({ id, run }: { id: number; run: Run }) {
             )) },
             { key: "x", title: "Change", render: (m) => m.winner ? "-" : (
               <>
-                <Form submit="Move" fields={[
-                  { name: "time", label: "time", type: "datetime-local" },
+                <Form submit="Change" fields={[
                   { name: "venueId", label: "venue", options: named(venues) },
                   { name: "refereeId", label: "referee", options: named(referees.filter((r: any) => r.game === m.game)) },
                 ]} onSubmit={(v) => run("PUT", `/organizer/matches/${m.id}`, numbers(v, "venueId", "refereeId"))} />
-                <Button label="Remove" onClick={() => run("DELETE", `/organizer/matches/${m.id}`)} />
               </>
             ) },
           ]} />
         )}</Get>
         )}</Get>)}</Get>
 
-        <h4>Schedule a match by hand</h4>
-        <Form submit="Find free referees and venues" fields={[
-          { name: "time", label: "Time", type: "datetime-local" },
-          { name: "game", label: "Game", options: String(t.games).split(", ") },
-        ]} onSubmit={(v) => v.time && v.game && setSlot({ time: v.time, game: v.game, country: t.country })} />
-        {slot && (
-          <Get path={`/organizer/available-referees?game=${enc(slot.game)}&time=${enc(slot.time)}`}>{(referees) => (
-            <Get path={`/organizer/available-venues?country=${enc(slot.country)}&time=${enc(slot.time)}`}>{(venues) => (
-              <Get path={`/tournaments/${id}/participants`}>{(sides) => {
-                const approved = sides.filter((s: any) => s.status === "approved").map((s: any) => s.name);
-                const teamField = (name: string, label: string): Field =>
-                  t.type === "team" ? { name, label, options: approved } : { name, label: `${label} (team name)` };
-                return (
-                  <Form submit="Schedule" onSubmit={(v) => run("POST", "/organizer/matches", {
-                    ...v, tournamentId: id, time: slot.time, game: slot.game, venueId: Number(v.venueId), refereeId: Number(v.refereeId),
-                  })} fields={[
-                    { name: "name", label: "Match name" }, { name: "round", label: "Round", type: "number" },
-                    { name: "venueId", label: "Venue", options: named(venues) },
-                    { name: "refereeId", label: "Referee", options: referees.map((r: any) => ({ value: r.id, label: `${r.name} (level ${r.certificationLevel})` })) },
-                    teamField("team1", "Team 1"), teamField("team2", "Team 2"),
-                  ]} />
-                );
-              }}</Get>
-            )}</Get>
-          )}</Get>
-        )}
       </div>
     )}</Get>
   );
