@@ -1,28 +1,23 @@
-import { config } from "dotenv";
-config({ path: "../.env" });
+import { config } from "./config.js"; // first: loads .env before the database connects
 import express from "express";
 import cors from "cors";
-import { db, tournaments } from "database";
-import { router } from "./routes.js";
-import { authRouter } from "./auth.js";
-import { adminRouter } from "./admin.js";
+import { ApiError, errorHandler } from "./lib/errors.js";
+import { requestLog } from "./middleware/log.js";
+import { adminRouter } from "./routes/admin.js";
+import { authRouter } from "./routes/auth.js";
+import { leaderRouter } from "./routes/leader.js";
+import { organizerRouter } from "./routes/organizer.js";
+import { playerRouter } from "./routes/player.js";
+import { publicRouter } from "./routes/public.js";
+import { reportsRouter } from "./routes/reports.js";
 
 const app = express();
-app.use(cors());
-app.use(express.json());
-app.use(authRouter);
-app.use(router);
-app.use(adminRouter);
+app.disable("x-powered-by");
+app.use(requestLog);
+app.use(cors({ origin: config.corsOrigins, exposedHeaders: ["x-total-count"] }));
+app.use(express.json({ limit: "100kb" }));
+app.use(publicRouter, authRouter, playerRouter, leaderRouter, organizerRouter, adminRouter, reportsRouter);
+app.use((_req, _res, next) => next(new ApiError(404, "Unknown route")));
+app.use(errorHandler);
 
-app.get("/health", (_req, res) => res.json({ ok: true }));
-
-// Refine simple-rest compatible list endpoint
-app.get("/tournaments", async (_req, res) => {
-  const rows = await db.select().from(tournaments);
-  res.setHeader("x-total-count", rows.length);
-  res.setHeader("Access-Control-Expose-Headers", "x-total-count");
-  res.json(rows.map((r) => ({ id: r.tournamentId, ...r })));
-});
-
-const port = Number(process.env.PORT) || 4000;
-app.listen(port, () => console.log(`API listening on http://localhost:${port}`));
+app.listen(config.port, () => console.log(`API listening on http://localhost:${config.port}`));

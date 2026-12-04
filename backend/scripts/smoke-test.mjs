@@ -73,27 +73,27 @@ check("admin bans player -> 200 with removal count", r.status === 200 && typeof 
 r = await req("POST", "/auth/login", { username: u, password: "NewPassw0rd!2" });
 check("banned player login -> 403", r.status === 403, JSON.stringify(r));
 r = await req("POST", "/admin/ban", { username: "org_mena", start: "2026-01-01", end: "2027-01-01" }, admin);
-check("banning a non-player -> 400", r.status === 400);
+check("banning a non-player -> 409", r.status === 409, JSON.stringify(r));
 
 // organizer: registration decision (needs a pending registration; the runner sets one up)
 const orgMena = await login("org_mena", "Password123!");
 const orgEuro = await login("org_euro", "Password123!");
 r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, orgEuro);
-check("other organizer decides registration -> 400", r.status === 400, JSON.stringify(r));
+check("other organizer decides registration -> 403", r.status === 403, JSON.stringify(r));
 r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, orgMena);
 check("owner approves pending registration -> 200", r.status === 200, JSON.stringify(r));
 r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, orgMena);
-check("deciding again (no longer pending) -> 400", r.status === 400);
+check("deciding again (no longer pending) -> 409", r.status === 409, JSON.stringify(r));
 r = await req("POST", "/organizer/registrations/decision", { tournamentId: 1, participant: "Cairo Phantoms", approve: true }, userToken);
 check("player deciding registration -> 401/403", [401, 403].includes(r.status));
 
 // organizer: prizes
 r = await req("POST", "/organizer/distribute-prizes", { tournamentId: 4 }, orgEuro);
-check("other organizer distributes prizes -> 400", r.status === 400);
+check("other organizer distributes prizes -> 403", r.status === 403, JSON.stringify(r));
 r = await req("POST", "/organizer/distribute-prizes", { tournamentId: 4 }, orgMena);
 check("owner distributes prizes -> 200", r.status === 200, JSON.stringify(r));
 r = await req("POST", "/organizer/distribute-prizes", { tournamentId: 4 }, orgMena);
-check("distributing twice -> 400", r.status === 400);
+check("distributing twice -> 409", r.status === 409, JSON.stringify(r));
 
 // core flows: team -> join -> alliance -> tournament -> registration
 const signIn = async (name) => {
@@ -107,7 +107,11 @@ const ok = async (name, path, body, token) => {
   check(name, x.status === 200, JSON.stringify(x));
   return x.body;
 };
-const bad = async (name, path, body, token) => check(name, (await req("POST", path, body, token)).status === 400);
+// rejected requests: 409 for a broken business rule unless another status is given
+const bad = async (name, path, body, token, status = 409) => {
+  const x = await req("POST", path, body, token);
+  check(name, x.status === status, JSON.stringify(x));
+};
 
 await ok("create team", "/player/teams", { team }, leadToken);
 await bad("leader cannot create a second team", "/player/teams", { team: team + " 2" }, leadToken);
@@ -118,7 +122,7 @@ await ok("create alliance", "/leader/alliances", { alliance: `Alliance ${stamp}`
 const base = { startDate: "2999-01-01", endDate: "2999-01-03", stages: 1, country: "Egypt", minimumRank: 1, sponsorId: 1, prizes: [{ type: "Cash", amount: 300 }, { type: "Physical", description: "Headsets" }] };
 const tt = await ok("create team tournament", "/organizer/tournaments", { ...base, name: "T", games: ["Valorant"] }, orgMena);
 const at = await ok("create alliance tournament", "/organizer/tournaments", { ...base, name: "A", games: ["Valorant", "Dota 2", "Counter-Strike 2"] }, orgMena);
-await bad("tournament without prizes", "/organizer/tournaments", { ...base, name: "N", games: ["Valorant"], prizes: [] }, orgMena);
+await bad("tournament without prizes", "/organizer/tournaments", { ...base, name: "N", games: ["Valorant"], prizes: [] }, orgMena, 400);
 const quali = { type: "Qualification", description: "Spot in T" };
 const subT = { ...base, name: "Q", games: ["Valorant"], startDate: "2998-01-01", endDate: "2998-01-02", prizes: [quali] };
 await ok("sub tournament with qualification prize", "/organizer/tournaments", { ...subT, mainTournamentId: tt.tournamentId, minPlacement: 1 }, orgMena);
@@ -130,7 +134,7 @@ await ok("qualification for 1st with cash for 2nd", "/organizer/tournaments",
 await bad("2nd qualifies but 1st does not", "/organizer/tournaments",
   { ...subT, prizes: [{ type: "Cash", amount: 1 }, quali], mainTournamentId: tt.tournamentId, minPlacement: 2 }, orgMena);
 await bad("physical prize with an amount", "/organizer/tournaments",
-  { ...base, name: "X", games: ["Valorant"], prizes: [{ type: "Physical", amount: 5, description: "x" }] }, orgMena);
+  { ...base, name: "X", games: ["Valorant"], prizes: [{ type: "Physical", amount: 5, description: "x" }] }, orgMena, 400);
 await ok("register team", "/leader/registrations", { tournamentId: tt.tournamentId }, leadToken);
 await ok("register alliance", "/leader/registrations", { tournamentId: at.tournamentId }, leadToken);
 await ok("approve alliance", "/organizer/registrations/decision", { tournamentId: at.tournamentId, participant: `Alliance ${stamp}`, approve: true }, orgMena);
@@ -139,7 +143,7 @@ await bad("register for a past tournament", "/leader/registrations", { tournamen
 // guards on already-seeded results
 const playerToken = await login("Ahmed_Nasr", "Password123!");
 await bad("result cannot be recorded twice", "/organizer/match-results", { matchId: 1, winner: "Cairo Phantoms" }, orgMena);
-await bad("leader outside the match cannot dispute", "/leader/disputes", { matchId: 1, description: "x" }, leadToken);
+await bad("leader outside the match cannot dispute", "/leader/disputes", { matchId: 1, description: "x" }, leadToken, 403);
 
 // rosters and matches, using two fresh 3-player teams in an online Rocket League tournament
 const other = `other_${stamp}`, team2 = `Rivals ${stamp}`, alliance = `Alliance ${stamp}`;
@@ -148,7 +152,7 @@ await ok("second team", "/player/teams", { team: team2 }, otherToken);
 await ok("request alliance", "/leader/alliance-requests", { alliance }, otherToken);
 await bad("requester cannot approve itself", "/leader/alliance-requests/decision", { team: team2, approve: true }, otherToken);
 await ok("alliance leader approves", "/leader/alliance-requests/decision", { team: team2, approve: true }, leadToken);
-await bad("founding team cannot be removed", "/leader/alliance-teams/remove", { team }, leadToken);
+await bad("founding team cannot be removed", "/leader/alliance-teams/remove", { team }, leadToken, 403);
 await bad("cannot leave an alliance that is in a tournament", "/leader/alliance-teams/remove", { team: team2 }, otherToken);
 
 const sides = [[lead, leadToken, [mate]], [other, otherToken, []]];
@@ -198,14 +202,15 @@ await ok("generate bracket", "/organizer/brackets", { tournamentId: tt.tournamen
 await bad("bracket needs two participants", "/organizer/brackets", { tournamentId: at.tournamentId, start: "2999-01-01T20:00:00" }, orgMena);
 const short = await req("GET", "/leader/short-lineups", null, leadToken);
 check("leader sees short lineups", short.status === 200 && Array.isArray(short.body), JSON.stringify(short));
-await ok("admin adds venue", "/admin/venues", { venue_name: "V" + stamp, country: "Egypt", city: "Cairo", street: "S" }, admin);
+r = await req("POST", "/admin/venues", { venue_name: "V" + stamp, country: "Egypt", city: "Cairo", street: "S" }, admin);
+check("admin adds venue -> 201", r.status === 201, JSON.stringify(r));
 const venues = (await req("GET", "/admin/venues", null, admin)).body;
 const vid = venues.find((v) => v.venue_name === "V" + stamp).venue_id;
 check("admin edits venue", (await req("PUT", "/admin/venues/" + vid, { city: "Giza" }, admin)).body.city === "Giza");
 check("admin removes venue", (await req("DELETE", "/admin/venues/" + vid, null, admin)).status === 200);
 check("venue in use is kept", (await req("DELETE", "/admin/venues/1", null, admin)).status === 409);
 check("player cannot manage venues", (await req("GET", "/admin/venues", null, leadToken)).status === 403);
-check("admin lists users", (await req("GET", "/admin/users", null, admin)).body.length > 100);
+check("admin lists users", (await req("GET", "/admin/users?_end=500", null, admin)).body.length > 100);
 check("admin deletes a new account", (await req("DELETE", "/admin/users/o" + stamp, null, admin)).status === 200);
 await bad("cannot remove a member during a tournament", "/leader/members/remove", { player: mate }, leadToken);
 const idle = `idle_${stamp}`, idleToken = await signIn(idle), guest = `guest_${stamp}`, guestToken = await signIn(guest);
@@ -214,6 +219,47 @@ await req("POST", "/player/join-requests", { team: "Idle " + stamp }, guestToken
 await req("POST", "/leader/join-requests/decision", { player: guest, approve: true }, idleToken);
 await ok("member of an idle team can leave", "/player/team/leave", {}, guestToken);
 await bad("leader cannot just leave", "/player/team/leave", {}, leadToken);
+
+// foundation: errors, validation, lists, sessions
+const raw = async (path, options = {}) => {
+  const res = await fetch(API + path, options);
+  return { status: res.status, headers: res.headers, body: await res.json().catch(() => ({})) };
+};
+const auth = { headers: { Authorization: `Bearer ${admin}` } };
+r = await raw("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{bad" });
+check("invalid JSON -> 400", r.status === 400, JSON.stringify(r.body));
+check("unknown route -> 404", (await raw("/nope")).status === 404);
+r = await req("POST", "/organizer/matches", { tournamentId: "abc" }, orgMena);
+check("validation lists the bad fields", r.status === 400 && /tournamentId must/.test(r.body.error) && /team1 is required/.test(r.body.error), JSON.stringify(r));
+r = await req("POST", "/admin/admins", { username: `weak_${stamp}`, email: `weak_${stamp}@x.com`, password: "short" }, admin);
+check("weak admin password -> 400", r.status === 400);
+r = await raw("/tournaments?_start=0&_end=3&_sort=tournamentName&_order=desc");
+check("tournaments are paginated and named", r.status === 200 && r.body.length === 3 && Number(r.headers.get("x-total-count")) > 3 &&
+  r.body[0].sponsorName && r.body[0].organizerName, JSON.stringify(r.body));
+check("dates stay plain dates", /^\d{4}-\d{2}-\d{2}$/.test(r.body[0]?.startDate), r.body[0]?.startDate);
+r = await raw("/tournaments?tournamentName_like=" + encodeURIComponent("%"));
+check("wildcards are matched literally", r.status === 200 && r.body.length === 0, JSON.stringify(r.body));
+check("unknown sort column -> 400", (await raw("/tournaments?_sort=password")).status === 400);
+r = await raw("/admin/users?role=admin", auth);
+check("users filter by role, no password hashes", r.status === 200 && r.body.length >= 1 && r.body.every((x) => x.role === "admin" && !("password" in x)));
+check("missing resource -> 404", (await raw("/admin/venues/999999", auth)).status === 404);
+check("non-numeric id -> 400", (await raw("/admin/venues/abc", auth)).status === 400);
+check("unknown report -> 404", (await raw("/reports/toString", auth)).status === 404);
+r = await raw("/health", { headers: { Origin: "http://evil.example" } });
+check("CORS only allows the frontend", r.headers.get("access-control-allow-origin") !== "http://evil.example" && r.headers.get("access-control-allow-origin") !== "*");
+// a token issued before a ban or deletion stops working at once
+const gone = `gone_${stamp}`, goneToken = await signIn(gone);
+await req("POST", "/admin/ban", { username: gone, start: "2026-01-01", end: "2999-01-01" }, admin);
+r = await req("POST", "/player/team/leave", {}, goneToken);
+check("banned player's token -> 403", r.status === 403 && /banned/.test(r.body.error), JSON.stringify(r));
+const temp = `temp_${stamp}`;
+await req("POST", "/auth/signup", { username: temp, email: `${temp}@x.com`, password: "Passw0rd!1", role: "organizer", organizationName: "Temp" });
+const tempToken = await login(temp, "Passw0rd!1");
+await req("DELETE", "/admin/users/" + temp, null, admin);
+check("deleted account's token -> 401", (await req("POST", "/organizer/standings", { tournamentId: 1 }, tempToken)).status === 401);
+const guesses = [];
+for (let i = 0; i < 6; i++) guesses.push((await req("POST", "/auth/login", { username: "guess" + stamp, password: "wrong" })).status);
+check("sixth wrong login -> 429", guesses.join() === "401,401,401,401,401,429", guesses.join());
 
 console.log(failed ? `\n${failed} FAILED` : "\nAll checks passed");
 process.exit(failed ? 1 : 0);
