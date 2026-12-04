@@ -201,11 +201,17 @@ const drawn = (await req("GET", `/matches?tournamentId=${rl.tournamentId}`)).bod
 check("filling the last place draws the match", drawn.length === 1 && drawn[0].round === 1 && drawn[0].scheduledTime.startsWith("2999-01-01") &&
   drawn[0].venueName && drawn[0].refereeName, JSON.stringify(drawn));
 const match = { matchId: drawn[0]?.id };
+await bad("a full tournament takes no more registrations", "/leader/registrations", { tournamentId: rl.tournamentId }, await login("Laila_Farouk", "Password123!"));
 await bad("lineup of wrong size", "/leader/lineups", { matchId: match.matchId, players: [lead] }, leadToken);
 await bad("lineup with outsider", "/leader/lineups", { matchId: match.matchId, players: [lead, mate, other] }, leadToken);
 for (const [i, [, token, , lineup]] of sides.entries()) {
   await ok("set lineup " + i, "/leader/lineups", { matchId: match.matchId, players: lineup }, token);
 }
+r = await req("POST", "/admin/ban", { username: sides[0][3][1], start: "2998-01-01T00:00:00Z", end: "2998-02-01T00:00:00Z" }, admin);
+check("a ban that ends before the match keeps the lineup", r.status === 200 && r.body.removedFromMatches === 0, JSON.stringify(r));
+r = await req("POST", "/admin/ban", { username: sides[0][3][1], start: "2999-01-01T11:30:00Z", end: "2999-01-01T13:00:00Z" }, admin);
+check("a ban during the match removes the player", r.status === 200 && r.body.removedFromMatches === 1, JSON.stringify(r));
+for (const start of ["2998-01-01T00:00:00Z", "2999-01-01T11:30:00Z"]) await req("DELETE", `/admin/bans/${sides[0][3][1]}/${encodeURIComponent(start)}`, null, admin);
 await ok("replace lineup", "/leader/lineups", { matchId: match.matchId, players: sides[0][3] }, leadToken);
 await bad("result of an unplayed match", "/organizer/match-results", { matchId: match.matchId, winner: team }, orgMena);
 await ok("hand over leadership", "/leader/transfer", { player: sides[1][3][1] }, otherToken);

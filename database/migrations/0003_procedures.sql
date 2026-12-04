@@ -150,6 +150,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND start_date > current_date) THEN
     RAISE EXCEPTION 'Registration is closed or the tournament does not exist';
   END IF;
+  -- every place (2 ^ stages) is already approved
+  IF (SELECT power(2, number_of_stages) FROM tournament WHERE tournament_id = p_tournament)
+     <= (SELECT count(*) FROM teams_in_tournament WHERE tournament_id = p_tournament AND status = 'approved')
+      + (SELECT count(*) FROM alliances_in_tournament WHERE tournament_id = p_tournament AND status = 'approved') THEN
+    RAISE EXCEPTION 'The tournament is full';
+  END IF;
   IF EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = p_tournament) THEN
     SELECT alliance_name INTO v_alliance FROM alliance WHERE leading_team = v_team;
     IF v_alliance IS NULL THEN
@@ -434,7 +440,8 @@ BEGIN
    USING "match" m
    WHERE pm.match_id = m.match_id
      AND pm.username = p_username
-     AND m.scheduled_time > p_start
+     AND m.scheduled_time > p_start - interval '1 hour'   -- a match lasts one hour
+     AND m.scheduled_time < p_end
      AND NOT EXISTS (SELECT 1 FROM teams_in_match tm WHERE tm.match_id = m.match_id AND tm.winner IS NOT NULL);
   GET DIAGNOSTICS p_removed = ROW_COUNT;
 END $$;
