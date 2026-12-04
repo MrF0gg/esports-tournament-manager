@@ -1,0 +1,42 @@
+// Public reading of alliances: list, teams and history
+import { Router } from "express";
+import { many, one } from "../lib/db.js";
+import { handle } from "../lib/errors.js";
+import { list } from "../lib/list.js";
+
+export const allianceRouter = Router();
+
+const alliances = `
+  SELECT a.alliance_name AS "id", a.alliance_name AS "name", a.founding_date AS "foundingDate", a.points,
+         r.rank_name AS "rankName", a.leading_team AS "leadingTeam", l.username AS "leader",
+         (SELECT count(*) FROM team t WHERE t.alliance_name = a.alliance_name AND t.alliance_status = 'accepted')::int
+           AS "numberOfTeams"
+    FROM alliance a
+    JOIN rank r ON r.rank_id = a.rank
+    LEFT JOIN leader l ON l.team_name = a.leading_team`;
+
+allianceRouter.get("/alliances", handle((req, res) => list(req, res, alliances,
+  ["name", "foundingDate", "points", "rankName", "leadingTeam", "leader", "numberOfTeams"])));
+
+const find = (name: string) => one(`SELECT * FROM (${alliances}) AS a WHERE "name" = $1`, [name], "Alliance not found");
+
+allianceRouter.get("/alliances/:name", handle(async (req) => {
+  const alliance = await find(req.params.name);
+  const teams = await many(`
+    SELECT t.team_name AS "name", t.points, r.rank_name AS "rankName"
+      FROM team t JOIN rank r ON r.rank_id = t.rank
+     WHERE t.alliance_name = $1 AND t.alliance_status = 'accepted'
+     ORDER BY t.points DESC, t.team_name`, [alliance.name]);
+  return { ...alliance, teams };
+}));
+
+allianceRouter.get("/alliances/:name/history", handle(async (req) => {
+  const alliance = await find(req.params.name);
+  const tournaments = await many(`
+    SELECT t.tournament_id AS "tournamentId", t.tournament_name AS "tournamentName", t.start_date AS "startDate",
+           aa.status AS "registrationStatus", aa.placement
+      FROM alliances_in_tournament aa JOIN tournament t USING (tournament_id)
+     WHERE aa.alliance_name = $1
+     ORDER BY t.start_date DESC, t.tournament_id`, [alliance.name]);
+  return { alliance: alliance.name, tournaments };
+}));

@@ -303,5 +303,64 @@ r = await req("PUT", "/me", { organizationName: "Renamed Org" }, orgEuro);
 check("organizer renames organization", r.body.organizationName === "Renamed Org", JSON.stringify(r));
 await req("PUT", "/me", { organizationName: before }, orgEuro);
 
+// ---------- public reading (no token) ----------
+const get = (path) => raw(path);
+const noSecrets = (x) => !/"(email|password)"/.test(JSON.stringify(x));
+for (const path of ["/games", "/venues", "/sponsors", "/referees", "/ranks", "/teams", "/alliances", "/matches",
+  "/leaderboards/players", "/leaderboards/teams", "/leaderboards/alliances"]) {
+  r = await get(path);
+  check(`GET ${path} lists rows without emails or passwords`, r.status === 200 && r.body.length > 0 && noSecrets(r.body), JSON.stringify(r).slice(0, 200));
+}
+check("ten ranks", (await get("/ranks")).body.length === 10);
+r = await get("/leaderboards/players?_end=5");
+check("leaderboard is ordered by position", r.body.length === 5 && r.body[0].position === 1 &&
+  r.body.every((x, i, all) => !i || all[i - 1].points >= x.points), JSON.stringify(r.body));
+
+r = await get("/tournaments?status=finished");
+check("tournament status filter", r.body.length > 0 && r.body.every((t) => t.status === "finished"));
+r = await get("/tournaments/1");
+check("tournament details", r.status === 200 && r.body.tournamentName && r.body.prizes.length > 0 && Array.isArray(r.body.qualifiers), JSON.stringify(r.body));
+r = await get("/tournaments/" + tt.tournamentId);
+check("details list the qualifying sub tournaments", r.body.qualifiers.length === 2, JSON.stringify(r.body));
+check("sub tournament names its main one", (await get("/tournaments/" + r.body.qualifiers[0].tournamentId)).body.qualifiesFor.tournamentId === tt.tournamentId);
+r = await get("/tournaments/1/participants");
+check("participants have names and statuses", r.body.length > 1 && r.body.every((p) => p.name && p.status), JSON.stringify(r.body));
+check("alliance tournament participants", (await get(`/tournaments/${at.tournamentId}/participants`)).body[0]?.name === alliance);
+r = await get("/tournaments/1/bracket");
+check("bracket is grouped by round", r.body.rounds.length > 1 && r.body.rounds.every((g, i) => g.round === i + 1 && g.matches.every((m) => m.round === g.round)), JSON.stringify(r.body).slice(0, 200));
+r = await get("/tournaments/1/standings");
+check("standings are ordered, with the winner's prize", r.body[0]?.placement === 1 && r.body[0].prize && r.body[0].name, JSON.stringify(r.body));
+check("unplayed tournament has empty standings", (await get(`/tournaments/${rl.tournamentId}/standings`)).body.length === 0);
+check("unknown tournament -> 404", (await get("/tournaments/999999/bracket")).status === 404);
+check("bad tournament id -> 400", (await get("/tournaments/abc")).status === 400);
+
+r = await get("/matches?tournamentId=1&_sort=scheduledTime&_order=desc");
+check("matches of one tournament", r.body.length > 0 && r.body.every((m) => m.tournamentId === 1 && m.team1 && m.venueName), JSON.stringify(r.body).slice(0, 200));
+r = await get("/matches?team=" + encodeURIComponent("Sphinx Esports") + "&status=played&_end=3");
+check("matches by team and status, with total", r.body.length > 0 && Number(r.headers.get("x-total-count")) >= r.body.length &&
+  r.body.every((m) => [m.team1, m.team2].includes("Sphinx Esports") && m.status === "played"));
+r = await get("/matches?player=" + sides[0][3][0]);
+check("matches by player", r.body.length > 0 && r.body.some((m) => m.id === match.matchId), JSON.stringify(r.body));
+r = await get("/matches?from=2999-01-01&to=2999-01-02");
+check("matches by date range", r.body.length > 0 && r.body.every((m) => m.date >= "2999-01-01" && m.date <= "2999-01-02" && m.status === "upcoming"));
+check("bad date filter -> 400", (await get("/matches?from=soon")).status === 400);
+r = await get("/matches/" + match.matchId);
+check("match details with both lineups", r.body.lineups?.length === 2 && r.body.lineups.every((l) => l.players.length === 3) && r.body.refereeName, JSON.stringify(r.body));
+check("unknown match -> 404", (await get("/matches/999999")).status === 404);
+
+r = await get("/teams/" + encodeURIComponent(team));
+check("team roster, leader first", r.body.roster?.length === 3 && r.body.roster[0].isLeader && r.body.numberOfPlayers === 3 && r.body.allianceName === alliance, JSON.stringify(r.body));
+r = await get("/teams/" + encodeURIComponent("Sphinx Esports") + "/history");
+check("team history totals add up", r.body.tournaments.length > 0 && r.body.matchesPlayed >= r.body.matchesWon + r.body.matchesLost && r.body.matchesWon > 0, JSON.stringify(r.body).slice(0, 200));
+r = await get("/alliances/" + encodeURIComponent(alliance));
+check("alliance with its teams", r.body.teams?.length === 2 && r.body.numberOfTeams === 2 && r.body.leader === lead, JSON.stringify(r.body));
+r = await get(`/alliances/${encodeURIComponent(alliance)}/history`);
+check("alliance history", r.body.tournaments?.[0]?.tournamentId === at.tournamentId, JSON.stringify(r.body));
+r = await get("/players/" + mate);
+check("public player profile", r.body.team === team && !r.body.isTeamLeader && r.body.rankName && noSecrets(r.body), JSON.stringify(r.body));
+check("admins are not players -> 404", (await get("/players/admin")).status === 404);
+check("unknown team -> 404", (await get("/teams/nobody")).status === 404);
+check("unknown alliance -> 404", (await get("/alliances/nobody/history")).status === 404);
+
 console.log(failed ? `\n${failed} FAILED` : "\nAll checks passed");
 process.exit(failed ? 1 : 0);

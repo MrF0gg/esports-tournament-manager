@@ -39,23 +39,25 @@ Log out needs no route: the frontend discards the token.
 
 ## 3. Public / shared reading
 
+No login needed. Contact emails, passwords and ban details are never returned. Lists take the paging, sorting and filtering parameters from section 1.
+
 | | Method and path | Returns |
 |---|---|---|
-| [x] | `GET /health` | Server check (also checks the database) |
-| [x] | `GET /tournaments` | Paginated, with names and filters (game, country, type); status filter still to add |
-| [ ] | `GET /tournaments/:id` | Details, type, games, organizer, sponsor, prizes, prerequisites |
-| [ ] | `GET /tournaments/:id/participants` | Teams or alliances with status |
-| [ ] | `GET /tournaments/:id/bracket` | Matches grouped by round |
-| [ ] | `GET /tournaments/:id/standings` | Placements and prizes |
-| [ ] | `GET /matches` | Schedule and results; filter by date, tournament, team, player, played or upcoming |
-| [ ] | `GET /matches/:id` | Teams, lineups, venue, referee, game, winner |
-| [ ] | `GET /teams`, `GET /teams/:name` | Roster, points, rank, alliance |
-| [ ] | `GET /teams/:name/history` | Tournaments, placements, matches won and lost |
-| [ ] | `GET /alliances`, `GET /alliances/:name` | Teams, leader, points, rank |
-| [ ] | `GET /alliances/:name/history` | Tournaments and placements |
-| [ ] | `GET /players/:username` | Points, rank, team (no email) |
-| [ ] | `GET /leaderboards/players` \| `teams` \| `alliances` | Rankings by points |
-| [ ] | `GET /games`, `/venues`, `/sponsors`, `/referees`, `/ranks` | Lookup lists for dropdowns (today games, venues and sponsors are admin-only) |
+| [x] | `GET /health` | Server and database check |
+| [x] | `GET /tournaments` | List; filters such as `status` (upcoming, ongoing, finished), `games_like`, `country`, `type` |
+| [x] | `GET /tournaments/:id` | Details, type, games, organizer, sponsor, prizes, `qualifiers`, `qualifiesFor` |
+| [x] | `GET /tournaments/:id/participants` | Teams or alliances with status, placement, points, rank |
+| [x] | `GET /tournaments/:id/bracket` | Matches grouped by round |
+| [x] | `GET /tournaments/:id/standings` | Placements and prizes (empty until calculated) |
+| [x] | `GET /matches` | Filters: `from`, `to`, `date`, `tournamentId`, `team`, `player`, `status` (played, upcoming, awaiting result) |
+| [x] | `GET /matches/:id` | Teams, lineups, venue, referee, game, winner |
+| [x] | `GET /teams`, `GET /teams/:name` | Roster, points, rank, alliance |
+| [x] | `GET /teams/:name/history` | Tournaments, placements, matches won and lost |
+| [x] | `GET /alliances`, `GET /alliances/:name` | Teams, leader, points, rank |
+| [x] | `GET /alliances/:name/history` | Tournaments and placements |
+| [x] | `GET /players/:username` | Points, rank, team |
+| [x] | `GET /leaderboards/players` | `teams` | `alliances` | Rankings by points |
+| [x] | `GET /games`, `/venues`, `/sponsors`, `/referees`, `/ranks` | Lookup lists for dropdowns |
 
 ## 4. Player (team member)
 
@@ -168,8 +170,8 @@ Sponsor assignment happens at tournament creation; referee assignment at match c
 ## Suggested order
 
 1. Section 1 (done)
-2. `GET /me` and the lookup lists
-3. Tournament, match, team and alliance reading
+2. `GET /me` and the lookup lists (done)
+3. Tournament, match, team and alliance reading (done)
 4. The "pending items" lists for leaders and organizers
 5. Referee management, ban management, editing and cancelling
 6. Report titles and filters, documentation, tests

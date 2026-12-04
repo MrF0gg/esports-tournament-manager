@@ -10,8 +10,10 @@ const DEFAULT_ROWS = 100;
 /**
  * @param source SQL (without ORDER BY) whose column names are the ones the client sees
  * @param columns the columns that may be sorted and filtered; nothing else reaches the SQL
+ * @param sourceArgs values for any $1, $2... placeholders used inside source
  */
-export async function list(req: Request, res: Response, source: string, columns: string[], defaultSort = columns[0]) {
+export async function list(req: Request, res: Response, source: string, columns: string[], defaultSort = columns[0],
+  sourceArgs: unknown[] = []) {
   const q = req.query as Record<string, unknown>;
   const text = (key: string) => (typeof q[key] === "string" ? (q[key] as string) : undefined);
   const whole = (key: string, fallback: number) => {
@@ -21,7 +23,7 @@ export async function list(req: Request, res: Response, source: string, columns:
     return Number(v);
   };
 
-  const args: unknown[] = [];
+  const args: unknown[] = [...sourceArgs];
   const where: string[] = [];
   for (const column of columns) {
     const exact = text(column);

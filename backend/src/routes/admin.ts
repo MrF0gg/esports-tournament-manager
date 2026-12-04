@@ -2,6 +2,7 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { pool } from "database";
+import { one } from "../lib/db.js";
 import { ApiError, handle } from "../lib/errors.js";
 import { list } from "../lib/list.js";
 import { dateTime, email, int, optional, parse, password, str, username, type Rule } from "../lib/validate.js";
@@ -9,12 +10,6 @@ import { currentUser, requireAuth } from "../middleware/auth.js";
 
 export const adminRouter = Router();
 const admin = requireAuth("admin");
-
-const one = async (sql: string, args: unknown[]) => {
-  const { rows } = await pool.query(sql, args);
-  if (!rows[0]) throw new ApiError(404, "Not found");
-  return rows[0];
-};
 
 adminRouter.post("/admin/admins", admin, handle(async (req) => {
   const b = parse({ username, email, password }, req.body);
