@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { api, type Message, type Session } from "./api";
 
-export const token = () => (JSON.parse(localStorage.getItem("session") ?? "null") as Session | null)?.token;
+export const token = () => (JSON.parse(sessionStorage.getItem("session") ?? "null") as Session | null)?.token;
 export const call = (method: string, path: string, body?: unknown) => api(method, path, body, token());
 export const enc = encodeURIComponent;
 

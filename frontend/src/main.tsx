@@ -36,13 +36,15 @@ function Account({ session, setSession }: { session: Session | null; setSession:
 
 function App() {
   const [page, arg] = useRoute();
+  // the login lives in sessionStorage, so every tab can be logged in as a different user
   const [session, setState] = useState<Session | null>(() => {
-    const raw = localStorage.getItem("session");
+    localStorage.removeItem("session");   // shared login from older versions
+    const raw = sessionStorage.getItem("session");
     return raw ? JSON.parse(raw) : null;
   });
   const setSession = (s: Session | null) => {
-    if (s) localStorage.setItem("session", JSON.stringify(s));
-    else localStorage.removeItem("session");
+    if (s) sessionStorage.setItem("session", JSON.stringify(s));
+    else sessionStorage.removeItem("session");
     setState(s);
   };
 
