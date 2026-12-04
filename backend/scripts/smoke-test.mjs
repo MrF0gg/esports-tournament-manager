@@ -168,7 +168,14 @@ await ok("second team", "/player/teams", { team: team2 }, otherToken);
 await ok("request alliance", "/leader/alliance-requests", { alliance }, otherToken);
 await bad("requester cannot approve itself", "/leader/alliance-requests/decision", { team: team2, approve: true }, otherToken);
 await ok("alliance leader approves", "/leader/alliance-requests/decision", { team: team2, approve: true }, leadToken);
-await bad("founding team cannot be removed", "/leader/alliance-teams/remove", { team }, leadToken, 403);
+await bad("leading team cannot leave", "/leader/alliance-teams/remove", { team }, leadToken);
+await bad("only the alliance leader hands over the lead", "/leader/alliance-lead", { team: team2 }, otherToken, 403);
+await bad("lead cannot go to the current leading team", "/leader/alliance-lead", { team }, leadToken);
+await bad("lead cannot go to an outside team", "/leader/alliance-lead", { team: "nobody" }, leadToken);
+await ok("hand over the alliance lead", "/leader/alliance-lead", { team: team2 }, leadToken);
+await bad("old leader lost the alliance lead", "/leader/alliance-lead", { team: team2 }, leadToken, 403);
+await bad("new leading team cannot leave", "/leader/alliance-teams/remove", { team: team2 }, otherToken);
+await ok("lead handed back", "/leader/alliance-lead", { team }, otherToken);
 await bad("cannot leave an alliance that is in a tournament", "/leader/alliance-teams/remove", { team: team2 }, otherToken);
 
 const sides = [[lead, leadToken, [mate]], [other, otherToken, []]];

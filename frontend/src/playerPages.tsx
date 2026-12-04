@@ -62,7 +62,7 @@ function Lineup({ match, roster, run }: { match: any; roster: any[]; run: Run })
   );
 }
 
-function TeamLeaderSections({ team, run }: { team: string; run: Run }) {
+function TeamLeaderSections({ team, leadsAlliance, run }: { team: string; leadsAlliance: boolean; run: Run }) {
   return (
     <>
       <h3>Join requests</h3>
@@ -101,7 +101,9 @@ function TeamLeaderSections({ team, run }: { team: string; run: Run }) {
           {t.allianceName ? (
             <p>
               {allianceLink(t.allianceName)}{" "}
-              <Button label="Leave alliance" onClick={() => run("POST", "/leader/alliance-teams/remove", { team })} />
+              {leadsAlliance
+                ? <i>Your team leads it. To leave, first make another team the leading team (below).</i>
+                : <Button label="Leave alliance" onClick={() => run("POST", "/leader/alliance-teams/remove", { team })} />}
             </p>
           ) : (
             <>
@@ -179,7 +181,12 @@ function AllianceLeaderSections({ alliance, run }: { alliance: string; run: Run 
         <Table rows={a.teams} columns={[
           { key: "name", title: "Team", render: (t) => teamLink(t.name) },
           { key: "x", title: "Actions", render: (t) => t.name === a.leadingTeam ? "leading team"
-            : <Button label="Remove" onClick={() => run("POST", "/leader/alliance-teams/remove", { team: t.name })} /> },
+            : (
+              <>
+                <Button label="Remove" onClick={() => run("POST", "/leader/alliance-teams/remove", { team: t.name })} />
+                <Button label="Make leading team" onClick={() => run("POST", "/leader/alliance-lead", { team: t.name })} />
+              </>
+            ) },
         ]} />
       )}</Get>
       <h3>Who plays upcoming alliance matches</h3>
@@ -205,7 +212,7 @@ export function Leader() {
       <Get path="/me">{(me) => !me.isTeamLeader ? <p>You do not lead a team. Create one on the My team page.</p> : (
         <>
           <p>Team {teamLink(me.team.name)}</p>
-          <TeamLeaderSections team={me.team.name} run={run} />
+          <TeamLeaderSections team={me.team.name} leadsAlliance={me.isAllianceLeader} run={run} />
           {me.isAllianceLeader && <AllianceLeaderSections alliance={me.alliance.name} run={run} />}
         </>
       )}</Get>

@@ -66,6 +66,7 @@ Role `player`; leadership is checked by the server.
 | `POST /leader/alliance-teams/remove` | `team` | leave, cancel a request, or remove a team |
 | `GET /leader/alliance-requests` | | teams waiting (alliance leader) |
 | `POST /leader/alliance-requests/decision` | `team, approve` | alliance leader |
+| `POST /leader/alliance-lead` | `team` | alliance leader hands the lead to another accepted team |
 | `GET /leader/alliance-matches` | | upcoming matches with `ourTeam, otherTeams` |
 | `POST /leader/alliance-matches/team` | `matchId, team` | changes which team plays |
 

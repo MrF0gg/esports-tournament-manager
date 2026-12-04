@@ -24,6 +24,7 @@ post("/leader/alliances", "sp_create_alliance", { alliance: str(100) });
 post("/leader/alliance-requests", "sp_request_join_alliance", { alliance: str(100) });
 post("/leader/alliance-requests/decision", "sp_decide_alliance_request", { team: str(100), approve: bool });
 post("/leader/alliance-teams/remove", "sp_remove_from_alliance", { team: str(100) });
+post("/leader/alliance-lead", "sp_transfer_alliance_lead", { team: str(100) });
 post("/leader/alliance-matches/team", "sp_choose_alliance_team", { matchId: int(), team: str(100) });
 
 // upcoming matches where the leader's team lacks players (for example after a ban)

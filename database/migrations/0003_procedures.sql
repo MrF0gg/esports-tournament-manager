@@ -4,7 +4,8 @@
 -- the logged-in username as the first argument. A raised exception undoes the call.
 --
 --   Rosters: sp_leave_team, sp_remove_member, sp_transfer_leadership,
---            sp_request_join_alliance, sp_decide_alliance_request, sp_remove_from_alliance
+--            sp_request_join_alliance, sp_decide_alliance_request, sp_remove_from_alliance,
+--            sp_transfer_alliance_lead
 --   Matches: sp_schedule_match, sp_set_lineup, sp_calculate_standings,
 --            sp_generate_bracket, sp_choose_alliance_team
 --   Simple : sp_change_password, sp_create_admin, sp_request_join_team,
@@ -560,10 +561,15 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- A team leaves (its own leader) or is removed (alliance leader). The founding team cannot go.
+-- A team leaves (its own leader) or is removed (alliance leader). The leading team cannot go
+-- until the lead is handed to another team.
 CREATE OR REPLACE PROCEDURE sp_remove_from_alliance(p_leader varchar, p_team varchar)
 LANGUAGE plpgsql AS $$
 BEGIN
+  IF EXISTS (SELECT 1 FROM alliance a JOIN leader l ON l.team_name = a.leading_team
+              WHERE a.leading_team = p_team AND l.username = p_leader) THEN
+    RAISE EXCEPTION 'The leading team cannot leave; hand the alliance lead to another team first';
+  END IF;
   UPDATE team t SET alliance_name = NULL, alliance_status = NULL
     FROM alliance a, leader l
    WHERE t.team_name = p_team AND a.alliance_name = t.alliance_name AND t.team_name <> a.leading_team
@@ -571,6 +577,28 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION '% cannot remove % from an alliance', p_leader, p_team;
   END IF;
+END $$;
+--> statement-breakpoint
+
+-- The alliance leader hands the lead to another accepted team; that team's leader takes over.
+CREATE OR REPLACE PROCEDURE sp_transfer_alliance_lead(p_leader varchar, p_team varchar)
+LANGUAGE plpgsql AS $$
+DECLARE v_alliance varchar;
+BEGIN
+  SELECT a.alliance_name INTO v_alliance FROM alliance a JOIN leader l ON l.team_name = a.leading_team
+   WHERE l.username = p_leader FOR UPDATE OF a;
+  IF v_alliance IS NULL THEN
+    RAISE EXCEPTION 'Only an alliance leader can hand over the lead';
+  END IF;
+  -- lock the new team's row so it cannot leave while the lead is moving to it
+  PERFORM 1 FROM team t JOIN alliance a ON a.alliance_name = t.alliance_name
+    WHERE t.team_name = p_team AND a.alliance_name = v_alliance
+      AND t.alliance_status = 'accepted' AND t.team_name <> a.leading_team
+      FOR UPDATE OF t;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% is not another team of %', p_team, v_alliance;
+  END IF;
+  UPDATE alliance SET leading_team = p_team WHERE alliance_name = v_alliance;
 END $$;
 --> statement-breakpoint
 
