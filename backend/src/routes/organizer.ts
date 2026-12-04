@@ -19,6 +19,13 @@ post("/organizer/disputes/decision", "sp_resolve_dispute", { leader: str(50), ma
 post("/organizer/standings", "sp_calculate_standings", { tournamentId: int() });
 post("/organizer/distribute-prizes", "sp_distribute_prizes", { tournamentId: int() });
 
+// marks the current round's matches as completed so their results can be recorded now
+organizerRouter.post("/organizer/complete-round", organizer, handle(async (req) => {
+  const b = parse({ tournamentId: int() }, req.body);
+  const out = await callProcedure("sp_complete_round", [currentUser(req).username, b.tournamentId, null]);
+  return { matchesCompleted: out.p_completed };
+}));
+
 const prize: Rule<unknown> = (v) => {
   if (typeof v !== "object" || v === null) throw new Error("must be a list of prizes");
   const p = parse({

@@ -80,16 +80,22 @@ function ManageTournament({ id, run }: { id: number; run: Run }) {
         <p><i>Matches are drawn by seeding as soon as all places (2 to the power of the stages) are approved.</i></p>
 
         <h4>Matches</h4>
+        <p>
+          <Button label="Complete current round" onClick={() => run("POST", "/organizer/complete-round", { tournamentId: id })} />
+          <i>Marks this round's matches as played now (teams need full lineups), so you can record the results.</i>
+        </p>
         <Get path="/venues?_end=500">{(venues) => (<Get path="/referees?_end=500">{(referees) => (
-        <Get path={`/matches?tournamentId=${id}&_end=200`}>{(rows) => (
+        <Get path={`/matches?tournamentId=${id}&_end=200&_sort=scheduledTime`}>{(rows) => (
           <Table rows={rows} columns={[
+            { key: "round", title: "Round" },
             { key: "matchName", title: "Match", render: (m) => link(`matches/${m.id}`, m.matchName) },
             { key: "scheduledTime", title: "Time", render: (m) => when(m.scheduledTime) },
             { key: "game", title: "Game" }, { key: "venueName", title: "Venue" }, { key: "refereeName", title: "Referee" },
-            { key: "winner", title: "Result", render: (m) => m.winner ?? [m.team1, m.team2].map((team) => (
+            { key: "status", title: "Status", render: (m) => m.completed && !m.winner ? "completed, awaiting result" : m.status },
+            { key: "winner", title: "Result", render: (m) => m.winner ?? (m.status !== "awaiting result" ? "-" : [m.team1, m.team2].map((team) => (
               <Button key={team} label={`${team} won`} onClick={() => run("POST", "/organizer/match-results", { matchId: m.id, winner: team })} />
-            )) },
-            { key: "x", title: "Change", render: (m) => m.winner ? "-" : (
+            ))) },
+            { key: "x", title: "Change", render: (m) => m.winner || m.completed ? "-" : (
               <>
                 <Form submit="Change" fields={[
                   { name: "venueId", label: "venue", options: named(venues) },

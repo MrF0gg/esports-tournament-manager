@@ -78,6 +78,13 @@
       "when": 1796394342566,
       "tag": "0010_leaving_and_ranks",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796419068812,
+      "tag": "0011_match_completed",
+      "breakpoints": true
     }
   ]
 }

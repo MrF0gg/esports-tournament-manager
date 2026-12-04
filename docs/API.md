@@ -26,7 +26,7 @@ Base address: `http://localhost:4000`. Bodies and responses are JSON.
 | `GET /tournaments/:id/participants` | `name, status, placement, points, rankName` |
 | `GET /tournaments/:id/bracket` | `numberOfStages, rounds[{ round, matches }]` |
 | `GET /tournaments/:id/standings` | `placement, name, prize` |
-| `GET /matches` (list; also `team, player, from, to`) | match rows with names, `winner, status` |
+| `GET /matches` (list; also `team, player, from, to`) | match rows with names, `winner, completed, status` (`upcoming`, `awaiting result`, `played`) |
 | `GET /matches/:id` | match with `lineups, formerPlayers` |
 | `GET /teams` (list), `/teams/:name`, `/teams/:name/history` | team, `roster`, history |
 | `GET /alliances` (list), `/alliances/:name`, `/alliances/:name/history` | alliance, `teams`, history |
@@ -83,6 +83,7 @@ Role `player`; leadership is checked by the server.
 | `POST /organizer/match-results` | `matchId, winner` | |
 | `GET /organizer/disputes` (list) | | disputes on own tournaments |
 | `POST /organizer/disputes/decision` | `leader, matchId, uphold` | |
+| `POST /organizer/complete-round` | `tournamentId` | `matchesCompleted`: marks the current round's matches as played now so results can be recorded; every match needs full lineups |
 | `POST /organizer/standings` | `tournamentId` | |
 | `POST /organizer/distribute-prizes` | `tournamentId` | |
 

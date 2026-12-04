@@ -8,7 +8,8 @@
 --            sp_transfer_alliance_lead
 --   Matches: sp_set_lineup, sp_calculate_standings,
 --            sp_choose_alliance_team,
---            sp_build_round, sp_start_if_full, sp_advance_bracket, sp_close_registrations
+--            sp_build_round, sp_start_if_full, sp_advance_bracket, sp_close_registrations,
+--            sp_complete_round
 --   Simple : sp_change_password, sp_create_admin, sp_request_join_team,
 --            sp_decide_join_request, sp_decide_registration, sp_file_dispute
 --   Complex: sp_create_team, sp_create_alliance, sp_register_tournament,
@@ -326,7 +327,7 @@ BEGIN
                   WHERE m.match_id = p_match AND t.organizer_name = p_organizer) THEN
     RAISE EXCEPTION '% does not organize match %', p_organizer, p_match;
   END IF;
-  IF EXISTS (SELECT 1 FROM "match" WHERE match_id = p_match AND scheduled_time > localtimestamp) THEN
+  IF EXISTS (SELECT 1 FROM "match" WHERE match_id = p_match AND scheduled_time > localtimestamp AND NOT completed) THEN
     RAISE EXCEPTION 'Match % has not been played yet', p_match;
   END IF;
   IF (SELECT count(*) FROM players_in_match WHERE match_id = p_match)
@@ -450,6 +451,7 @@ BEGIN
      AND pm.username = p_username
      AND m.scheduled_time > p_start - interval '1 hour'   -- a match lasts one hour
      AND m.scheduled_time < p_end
+     AND NOT m.completed
      AND NOT EXISTS (SELECT 1 FROM teams_in_match tm WHERE tm.match_id = m.match_id AND tm.winner IS NOT NULL);
   GET DIAGNOSTICS p_removed = ROW_COUNT;
 END $$;
@@ -674,6 +676,9 @@ BEGIN
    WHERE l.username = p_leader AND tm.match_id = p_match AND tm.winner IS NULL;
   IF v_team IS NULL THEN
     RAISE EXCEPTION '% has no unplayed match %', p_leader, p_match;
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" WHERE match_id = p_match AND completed) THEN
+    RAISE EXCEPTION 'Match % is completed; its lineup can no longer change', p_match;
   END IF;
   IF (SELECT count(DISTINCT x) FROM unnest(p_players) x) IS DISTINCT FROM v_size OR cardinality(p_players) <> v_size THEN
     RAISE EXCEPTION 'The lineup needs exactly % different players', v_size;
@@ -930,6 +935,39 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
+-- Organizer marks every match of the current round that has no result yet as completed, so the
+-- results can be recorded at once instead of waiting for the scheduled times. Both teams need full
+-- lineups first, because a result cannot be recorded without them.
+CREATE OR REPLACE PROCEDURE sp_complete_round(p_organizer varchar, p_tournament int, INOUT p_completed int DEFAULT NULL)
+LANGUAGE plpgsql AS $$
+DECLARE v_round int; v_short text;
+BEGIN
+  PERFORM 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% does not organize tournament %', p_organizer, p_tournament;
+  END IF;
+  SELECT max(round) INTO v_round FROM "match" WHERE tournament_id = p_tournament;
+  IF v_round IS NULL THEN
+    RAISE EXCEPTION 'No matches have been drawn yet';
+  END IF;
+  SELECT string_agg(m.match_name, ', ' ORDER BY m.match_name) INTO v_short
+    FROM "match" m JOIN teams_in_match tm USING (match_id) JOIN game g ON g.game_name = m.game
+   WHERE m.tournament_id = p_tournament AND m.round = v_round AND tm.winner IS NULL
+     AND (SELECT count(*) FROM players_in_match pm WHERE pm.match_id = m.match_id) <> 2 * g.team_size;
+  IF v_short IS NOT NULL THEN
+    RAISE EXCEPTION 'Both teams need a full lineup first: %', v_short;
+  END IF;
+  UPDATE "match" m SET completed = TRUE
+    FROM teams_in_match tm
+   WHERE tm.match_id = m.match_id AND m.tournament_id = p_tournament AND m.round = v_round
+     AND tm.winner IS NULL AND NOT m.completed AND m.scheduled_time > localtimestamp;
+  GET DIAGNOSTICS p_completed = ROW_COUNT;
+  IF p_completed = 0 THEN
+    RAISE EXCEPTION 'Every match of round % is already played or waiting for its result', v_round;
+  END IF;
+END $$;
+--> statement-breakpoint
+
 
 
 -- Alliance leader picks which of their teams plays a game. If that team already has another game
@@ -947,7 +985,7 @@ BEGIN
   SELECT * INTO m FROM "match" WHERE match_id = p_match;
   SELECT te.team_name INTO v_old FROM teams_in_match tm JOIN team te ON te.team_name IN (tm.team1, tm.team2)
    WHERE tm.match_id = p_match AND te.alliance_name = v_alliance AND tm.winner IS NULL;
-  IF v_old IS NULL OR m.scheduled_time <= localtimestamp
+  IF v_old IS NULL OR m.scheduled_time <= localtimestamp OR m.completed
      OR NOT EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = m.tournament_id) THEN
     RAISE EXCEPTION '% has no upcoming alliance match %', p_leader, p_match;
   END IF;
@@ -962,7 +1000,7 @@ BEGIN
    WHERE o.tournament_id = m.tournament_id AND o.round = m.round AND p_team IN (x.team1, x.team2);
   IF v_other IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM "match" o JOIN teams_in_match x USING (match_id)
-                WHERE o.match_id = v_other AND (x.winner IS NOT NULL OR o.scheduled_time <= localtimestamp)) THEN
+                WHERE o.match_id = v_other AND (x.winner IS NOT NULL OR o.scheduled_time <= localtimestamp OR o.completed)) THEN
       RAISE EXCEPTION '% has already played its game in this round', p_team;
     END IF;
     UPDATE teams_in_match SET team1 = CASE WHEN team1 = p_team THEN v_old ELSE team1 END,
@@ -1121,6 +1159,9 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM teams_in_match WHERE match_id = p_match AND winner IS NOT NULL) THEN
     RAISE EXCEPTION 'A match with a result cannot be changed';
+  END IF;
+  IF EXISTS (SELECT 1 FROM "match" WHERE match_id = p_match AND completed) THEN
+    RAISE EXCEPTION 'A completed match cannot be changed';
   END IF;
   UPDATE "match"
      SET venue_id = coalesce(p_venue, venue_id),

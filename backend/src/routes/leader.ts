@@ -106,7 +106,7 @@ leaderRouter.get("/leader/alliance-matches", leader, handle(async (req) => many(
                   AND NOT EXISTS (SELECT 1 FROM "match" o JOIN teams_in_match om ON om.match_id = o.match_id
                                    WHERE o.tournament_id = x."tournamentId" AND o.round = x.round
                                      AND c.team_name IN (om.team1, om.team2)
-                                     AND (om.winner IS NOT NULL OR o.scheduled_time <= now()))
+                                     AND (om.winner IS NOT NULL OR o.scheduled_time <= now() OR o.completed))
                 ORDER BY 1) AS "otherTeams"
     FROM (${matchSelect}) AS x
     JOIN alliance_tournament at ON at.tournament_id = x."tournamentId"

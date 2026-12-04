@@ -273,6 +273,8 @@ export const matches = pgTable("match", {
   matchName: varchar("match_name", { length: 150 }).notNull(),
   scheduledTime: timestamp("scheduled_time").notNull(),
   round: integer("round").notNull(),
+  // the organizer marked it as played before its time, so a result can be recorded now
+  completed: boolean("completed").default(false).notNull(),
   tournamentId: integer("tournament_id").notNull()
     .references(() => tournaments.tournamentId, { onDelete: "cascade" }),
   venueId: integer("venue_id").notNull()

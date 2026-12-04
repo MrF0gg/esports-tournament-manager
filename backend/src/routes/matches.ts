@@ -7,14 +7,14 @@ import { date, optional, parse, pathId, str } from "../lib/validate.js";
 
 export const matchRouter = Router();
 
-// status: played (has a winner), upcoming (not started), awaiting result
+// status: played (has a winner), upcoming (not started), awaiting result (time passed, or marked completed)
 export const matchSelect = `
   SELECT m.match_id AS "id", m.match_name AS "matchName", m.scheduled_time AS "scheduledTime",
          m.scheduled_time::date AS "date", m.round,
          m.tournament_id AS "tournamentId", t.tournament_name AS "tournamentName", m.game,
-         tm.team1, tm.team2, tm.winner,
+         tm.team1, tm.team2, tm.winner, m.completed,
          CASE WHEN tm.winner IS NOT NULL THEN 'played'
-              WHEN m.scheduled_time > now() THEN 'upcoming' ELSE 'awaiting result' END AS "status",
+              WHEN m.scheduled_time > now() AND NOT m.completed THEN 'upcoming' ELSE 'awaiting result' END AS "status",
          m.venue_id AS "venueId", v.venue_name AS "venueName",
          m.referee_id AS "refereeId", rf.referee_name AS "refereeName"
     FROM "match" m
