@@ -36,6 +36,20 @@
       "when": 1796390505441,
       "tag": "0004_alliance_status",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796391444506,
+      "tag": "0005_report_views",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796391648812,
+      "tag": "0006_prize_types",
+      "breakpoints": true
     }
   ]
 }

@@ -141,20 +141,26 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- Organizer creates a tournament with its type, game(s) and up to three cash prizes.
+-- Organizer creates a tournament with its type, game(s) and one prize per place (1st, 2nd, 3rd).
 -- One game = team tournament, two or more = alliance tournament.
+-- p_prizes: [{"type":"Cash","amount":500}, {"type":"Physical","description":"..."}, {"type":"Qualification","description":"..."}]
+-- p_main_tournament / p_min_placement: makes this a sub tournament that qualifies into one of the organizer's own.
+DROP PROCEDURE IF EXISTS sp_create_tournament(varchar, varchar, date, date, int, varchar, int, int, varchar[], numeric[], int);
+--> statement-breakpoint
 CREATE OR REPLACE PROCEDURE sp_create_tournament(
   p_organizer varchar, p_name varchar, p_start date, p_end date, p_stages int, p_country varchar,
-  p_min_rank int, p_sponsor int, p_games varchar[], p_prizes numeric[], INOUT p_tournament int DEFAULT NULL)
+  p_min_rank int, p_sponsor int, p_games varchar[], p_prizes jsonb,
+  p_main_tournament int, p_min_placement int, INOUT p_tournament int DEFAULT NULL)
 LANGUAGE plpgsql AS $$
 DECLARE
   v_prize int;
-  i int;
+  v_item jsonb;
+  v_place bigint;
 BEGIN
   IF coalesce(cardinality(p_games), 0) = 0 THEN
     RAISE EXCEPTION 'At least one game is required';
   END IF;
-  IF coalesce(cardinality(p_prizes), 0) NOT BETWEEN 1 AND 3 THEN
+  IF jsonb_typeof(p_prizes) IS DISTINCT FROM 'array' OR jsonb_array_length(p_prizes) NOT BETWEEN 1 AND 3 THEN
     RAISE EXCEPTION 'Between one and three prizes are required';
   END IF;
   INSERT INTO tournament (tournament_name, start_date, end_date, number_of_stages, country, minimum_rank, sponsor_id, organizer_name)
@@ -168,10 +174,21 @@ BEGIN
     INSERT INTO games_in_alliance_tournament (tournament_id, game_name) SELECT p_tournament, unnest(p_games);
   END IF;
 
-  FOR i IN 1 .. cardinality(p_prizes) LOOP
-    INSERT INTO prize (type, amount, description) VALUES ('Cash', p_prizes[i], p_name || ' - place ' || i)
+  IF p_main_tournament IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_main_tournament
+                      AND organizer_name = p_organizer AND start_date > p_end) THEN
+      RAISE EXCEPTION 'The main tournament must be yours and start after this one ends';
+    END IF;
+    INSERT INTO tournament_prerequisites (main_tournament, sub_tournament, min_placement)
+    VALUES (p_main_tournament, p_tournament, p_min_placement);
+  END IF;
+
+  FOR v_item, v_place IN SELECT * FROM jsonb_array_elements(p_prizes) WITH ORDINALITY LOOP
+    INSERT INTO prize (type, amount, description)
+    VALUES (v_item->>'type', (v_item->>'amount')::numeric,
+            coalesce(v_item->>'description', p_name || ' - place ' || v_place))
     RETURNING prize_id INTO v_prize;
-    INSERT INTO prizes_in_tournament (tournament_id, prize_id, placement) VALUES (p_tournament, v_prize, i);
+    INSERT INTO prizes_in_tournament (tournament_id, prize_id, placement) VALUES (p_tournament, v_prize, v_place);
   END LOOP;
 END $$;
 --> statement-breakpoint

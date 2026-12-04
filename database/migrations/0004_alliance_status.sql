@@ -26,9 +26,3 @@ BEGIN
   END IF;
   RETURN NULL;
 END $$;
---> statement-breakpoint
-
--- pending requests do not count towards alliance size
-CREATE OR REPLACE VIEW rpt_m4_alliance_size_stats AS
-SELECT count(*) AS alliances, min(n) AS min_teams, max(n) AS max_teams, round(avg(n), 2) AS avg_teams
-FROM (SELECT alliance_name, count(*) AS n FROM team WHERE alliance_status = 'accepted' GROUP BY alliance_name) s;

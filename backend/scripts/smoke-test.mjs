@@ -115,10 +115,18 @@ await ok("request to join", "/player/join-requests", { team }, mateToken);
 await bad("non-leader cannot decide", "/leader/join-requests/decision", { player: mate, approve: true }, mateToken);
 await ok("leader accepts", "/leader/join-requests/decision", { player: mate, approve: true }, leadToken);
 await ok("create alliance", "/leader/alliances", { alliance: `Alliance ${stamp}` }, leadToken);
-const base = { startDate: "2999-01-01", endDate: "2999-01-03", stages: 1, country: "Egypt", minimumRank: 1, sponsorId: 1, prizes: [300, 200, 100] };
+const base = { startDate: "2999-01-01", endDate: "2999-01-03", stages: 1, country: "Egypt", minimumRank: 1, sponsorId: 1, prizes: [{ type: "Cash", amount: 300 }, { type: "Physical", description: "Headsets" }] };
 const tt = await ok("create team tournament", "/organizer/tournaments", { ...base, name: "T", games: ["Valorant"] }, orgMena);
 const at = await ok("create alliance tournament", "/organizer/tournaments", { ...base, name: "A", games: ["Valorant", "Dota 2"] }, orgMena);
 await bad("tournament without prizes", "/organizer/tournaments", { ...base, name: "N", games: ["Valorant"], prizes: [] }, orgMena);
+const quali = { type: "Qualification", description: "Spot in T" };
+const subT = { ...base, name: "Q", games: ["Valorant"], startDate: "2998-01-01", endDate: "2998-01-02", prizes: [quali] };
+await ok("sub tournament with qualification prize", "/organizer/tournaments", { ...subT, mainTournamentId: tt.tournamentId, minPlacement: 1 }, orgMena);
+await bad("qualification without a main tournament", "/organizer/tournaments", subT, orgMena);
+await bad("qualification below the qualifying place", "/organizer/tournaments",
+  { ...subT, prizes: [{ type: "Cash", amount: 1 }, quali], mainTournamentId: tt.tournamentId, minPlacement: 1 }, orgMena);
+await bad("physical prize with an amount", "/organizer/tournaments",
+  { ...base, name: "X", games: ["Valorant"], prizes: [{ type: "Physical", amount: 5, description: "x" }] }, orgMena);
 await ok("register team", "/leader/registrations", { tournamentId: tt.tournamentId }, leadToken);
 await ok("register alliance", "/leader/registrations", { tournamentId: at.tournamentId }, leadToken);
 await ok("approve alliance", "/organizer/registrations/decision", { tournamentId: at.tournamentId, participant: `Alliance ${stamp}`, approve: true }, orgMena);

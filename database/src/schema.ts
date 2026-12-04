@@ -83,9 +83,14 @@ export const sponsors = pgTable("sponsor", {
 export const prizes = pgTable("prize", {
   prizeId: serial("prize_id").primaryKey(),
   type: varchar("type", { length: 50 }).notNull(),
-  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }), // cash prizes only
   description: text("description"),
-}, (t) => [check("prizes_amount_nonneg", sql`${t.amount} >= 0`)]);
+}, (t) => [
+  check("prizes_amount_nonneg", sql`${t.amount} >= 0`),
+  check("prizes_type_valid", sql`${t.type} IN ('Cash','Physical','Qualification')`),
+  check("prizes_amount_only_cash", sql`(${t.type} = 'Cash') = (${t.amount} IS NOT NULL)`),
+  check("prizes_description_required", sql`${t.type} = 'Cash' OR ${t.description} IS NOT NULL`),
+]);
 
 // Venue.Location is a composite attribute (Country, City, Street) -> flattened
 export const venues = pgTable("venue", {

@@ -36,13 +36,13 @@ const prizeRows = [
   { type: "Cash", amount: "10000.00", description: "Third place cash prize" },
   { type: "Cash", amount: "100000.00", description: "Grand champion cash prize" },
   { type: "Cash", amount: "40000.00", description: "Runner-up cash prize" },
-  { type: "Hardware", amount: "20000.00", description: "Third place gaming gear bundle" },
+  { type: "Physical", amount: null, description: "Third place gaming gear bundle" },
   { type: "Cash", amount: "75000.00", description: "Berlin Masters champion cash prize" },
   { type: "Cash", amount: "35000.00", description: "Berlin Masters runner-up cash prize" },
-  { type: "Hardware", amount: "15000.00", description: "Berlin Masters third place hardware bundle" },
+  { type: "Physical", amount: null, description: "Berlin Masters third place hardware bundle" },
   { type: "Cash", amount: "80000.00", description: "Alliance Clash champion cash prize" },
   { type: "Cash", amount: "30000.00", description: "Alliance Clash runner-up cash prize" },
-  { type: "Hardware", amount: "12000.00", description: "Alliance Clash third place hardware bundle" },
+  { type: "Physical", amount: null, description: "Alliance Clash third place hardware bundle" },
 ];
 const refereeNames = [
   "Hassan El-Sayed", "Nadia Farid", "Markus Weber", "Lena Fischer", "Tamer Ghoneim", "Sara Mostafa",
@@ -235,6 +235,10 @@ async function main() {
   await db.insert(s.tournamentPrerequisites).values({
     subTournament: all[0].tournamentId, mainTournament: all[1].tournamentId, minPlacement: 3,
   });
+  // Cairo Open's third prize is the qualification itself (allowed because of the link above)
+  await db.update(s.prizes)
+    .set({ type: "Qualification", amount: null, description: "Qualification to the Nile League Championship" })
+    .where(sql`${s.prizes.prizeId} = ${prizes[2].prizeId}`);
 
   for (const dp of disputes) {
     await db.insert(s.disputes).values({

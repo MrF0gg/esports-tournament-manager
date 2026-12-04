@@ -100,7 +100,8 @@ router.post("/organizer/matches", requireAuth("organizer"), call(async (b, req) 
 }));
 
 router.post("/organizer/tournaments", requireAuth("organizer"), call(async (b, req) => {
-  const r = await pool.query("CALL sp_create_tournament($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL::int)",
-    [currentUser(req).username, b.name, b.startDate, b.endDate, b.stages, b.country, b.minimumRank, b.sponsorId, b.games, b.prizes]);
+  const r = await pool.query("CALL sp_create_tournament($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULL::int)",
+    [currentUser(req).username, b.name, b.startDate, b.endDate, b.stages, b.country, b.minimumRank, b.sponsorId, b.games,
+      JSON.stringify(b.prizes ?? []), b.mainTournamentId ?? null, b.minPlacement ?? null]);
   return { tournamentId: r.rows[0].p_tournament };
 }));
