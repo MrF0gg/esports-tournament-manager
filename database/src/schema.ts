@@ -179,6 +179,8 @@ export const tournaments = pgTable("tournament", {
   // Organizer Organizes Tournament (1 : N)
   organizerName: varchar("organizer_name", { length: 50 }).notNull()
     .references(() => organizers.username, { onUpdate: "cascade" }),
+  // participants enter only through qualifier (sub) tournaments; no direct registration
+  hasPrerequisites: boolean("has_prerequisites").default(false).notNull(),
 }, (t) => [
   check("tournaments_dates_valid", sql`${t.endDate} >= ${t.startDate}`),
   check("tournaments_stages_pos", sql`${t.numberOfStages} > 0`),

@@ -133,7 +133,7 @@ function TeamLeaderSections({ team, leadsAlliance, pendingAlliance, run }: {
       )}</Get>
 
       <h3>Tournament registrations</h3>
-      <Get path="/tournaments?status=upcoming&_end=200">{(rows) => (
+      <Get path="/tournaments?status=upcoming&hasPrerequisites=false&_end=200">{(rows) => (
         <Form fields={[{ name: "tournamentId", label: "Tournament", type: "number",
           options: rows.map((t: any) => ({ value: t.id, label: `${t.tournamentName} (${t.type}, ${t.games})` })) }]}
           submit="Register" onSubmit={(v) => run("POST", "/leader/registrations", { tournamentId: Number(v.tournamentId) })} />

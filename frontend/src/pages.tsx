@@ -54,6 +54,7 @@ export function Tournament({ id }: { id: string }) {
           Minimum rank: {t.minimumRankName}. Stages: {t.numberOfStages}
         </p>
         {t.qualifiesFor && <p>Top {t.qualifiesFor.minPlacement} qualify for {link(`tournaments/${t.qualifiesFor.tournamentId}`, t.qualifiesFor.tournamentName)}</p>}
+        {t.hasPrerequisites && <p><i>Teams enter only through its qualifiers ({t.qualifierPlaces} of {t.places} places given to qualifiers so far).</i></p>}
         {t.qualifiers.length > 0 && (
           <p>Qualifiers: {t.qualifiers.map((q: any) => <span key={q.tournamentId}>{link(`tournaments/${q.tournamentId}`, q.tournamentName)} (top {q.minPlacement}) </span>)}</p>
         )}

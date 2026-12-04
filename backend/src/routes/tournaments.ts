@@ -17,6 +17,9 @@ export const tournamentSelect = `
          t.sponsor_id AS "sponsorId", s.sponsor_name AS "sponsorName",
          t.organizer_name AS "organizerName", o.organization_name AS "organizationName",
          CASE WHEN tt.tournament_id IS NULL THEN 'alliance' ELSE 'team' END AS "type",
+         power(2, t.number_of_stages)::int AS "places", t.has_prerequisites AS "hasPrerequisites",
+         (SELECT coalesce(sum(p.min_placement), 0)::int FROM tournament_prerequisites p
+           WHERE p.main_tournament = t.tournament_id) AS "qualifierPlaces",
          COALESCE(tt.game_name::text,
            (SELECT string_agg(g.game_name, ', ' ORDER BY g.game_name) FROM games_in_alliance_tournament g
              WHERE g.tournament_id = t.tournament_id)) AS "games"
@@ -28,7 +31,7 @@ export const tournamentSelect = `
 
 tournamentRouter.get("/tournaments", handle((req, res) => list(req, res, tournamentSelect,
   ["tournamentId", "tournamentName", "startDate", "endDate", "status", "country", "type", "games",
-    "sponsorName", "organizerName", "minimumRank"])));
+    "sponsorName", "organizerName", "minimumRank", "hasPrerequisites"])));
 
 /** The tournament named by :id, or 404. */
 const find = (raw: string) =>

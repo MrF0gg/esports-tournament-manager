@@ -85,6 +85,13 @@
       "when": 1796419068812,
       "tag": "0011_match_completed",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796420484624,
+      "tag": "0012_tournament_prerequisites_flag",
+      "breakpoints": true
     }
   ]
 }

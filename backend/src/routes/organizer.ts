@@ -45,7 +45,7 @@ organizerRouter.post("/organizer/tournaments", organizer, handle(async (req) => 
   const b = parse({
     name: str(150), startDate: date, endDate: date, stages: int(1, 10), country: str(60),
     minimumRank: int(), sponsorId: int(), games: array(str(100), 1, 15), prizes: array(prize, 1, 3),
-    mainTournamentId: optional(int()), minPlacement: optional(int(1, 3)),
+    mainTournamentId: optional(int()), minPlacement: optional(int(1, 3)), hasPrerequisites: optional(bool),
   }, req.body);
   if (b.endDate < b.startDate) throw new ApiError(400, "endDate must not be before startDate");
   if ((b.mainTournamentId === undefined) !== (b.minPlacement === undefined)) {
@@ -56,7 +56,7 @@ organizerRouter.post("/organizer/tournaments", organizer, handle(async (req) => 
   }
   const out = await callProcedure("sp_create_tournament", [
     currentUser(req).username, b.name, b.startDate, b.endDate, b.stages, b.country, b.minimumRank, b.sponsorId, b.games,
-    JSON.stringify(b.prizes), b.mainTournamentId ?? null, b.minPlacement ?? null, null,
+    JSON.stringify(b.prizes), b.mainTournamentId ?? null, b.minPlacement ?? null, b.hasPrerequisites ?? false, null,
   ]);
   return { tournamentId: out.p_tournament };
 }));

@@ -299,6 +299,7 @@ async function seed(db: Parameters<Parameters<typeof root.transaction>[0]>[0]) {
   await db.insert(s.tournamentPrerequisites).values({
     subTournament: all[0].tournamentId, mainTournament: all[1].tournamentId, minPlacement: 3,
   });
+  await db.update(s.tournaments).set({ hasPrerequisites: true }).where(sql`${s.tournaments.tournamentId} = ${all[1].tournamentId}`);
   // Cairo Open's top three all win the qualification (a qualified place requires all higher ones to be too)
   await db.update(s.prizes)
     .set({ type: "Qualification", amount: null, description: "Qualification to the Nile League Championship" })

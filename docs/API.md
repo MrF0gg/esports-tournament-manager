@@ -74,7 +74,13 @@ Role `player`; leadership is checked by the server.
 | Method and path | Body or query | Returns / effect |
 |---|---|---|
 | `GET /organizer/tournaments` (list) | | own tournaments with `pendingRegistrations, matchesWithoutResult, pendingDisputes` |
-| `POST /organizer/tournaments` | `name, startDate, endDate, stages, country, minimumRank, sponsorId, games[], prizes[{ type, amount?, description? }], mainTournamentId?, minPlacement?` | `tournamentId` |
+| `POST /organizer/tournaments` | `name, startDate, endDate, stages, country, minimumRank, sponsorId, games[], prizes[{ type, amount?, description? }], hasPrerequisites?, mainTournamentId?, minPlacement?` | `tournamentId` |
+
+**Prerequisites.** `hasPrerequisites: true` makes a tournament take participants only through qualifiers: nobody registers
+directly. A qualifier names it with `mainTournamentId` and sends its top `minPlacement` places. The places all qualifiers
+send cannot exceed the main tournament's 2^stages places, and a qualifier cannot send more places than it has. The main
+tournament is drawn when it is full, or once every qualifier has distributed its prizes (with at least two participants).
+`GET /tournaments` rows carry `places, hasPrerequisites, qualifierPlaces`.
 | `PUT /organizer/tournaments/:id` | `name?, startDate?, endDate?, country?, minimumRank?, sponsorId?` | before the start only |
 | `DELETE /organizer/tournaments/:id` | | cancels if no match has a result |
 | `GET /organizer/registrations` | | pending registrations |

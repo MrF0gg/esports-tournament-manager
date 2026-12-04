@@ -145,16 +145,32 @@ const base = { startDate: "2999-01-01", endDate: "2999-01-03", stages: 1, countr
 const tt = await ok("create team tournament", "/organizer/tournaments", { ...base, name: "T", games: ["Valorant"] }, orgMena);
 const at = await ok("create alliance tournament", "/organizer/tournaments", { ...base, startDate: "2999-03-01", endDate: "2999-03-03", name: "A", games: ["Valorant", "Dota 2", "Counter-Strike 2"] }, orgMena);
 await bad("tournament without prizes", "/organizer/tournaments", { ...base, name: "N", games: ["Valorant"], prizes: [] }, orgMena, 400);
-const quali = { type: "Qualification", description: "Spot in T" };
+// a main tournament with 4 places that teams enter only through qualifiers
+const mt = await ok("qualifiers-only tournament", "/organizer/tournaments",
+  { ...base, name: "M", games: ["Valorant"], startDate: "2999-02-01", endDate: "2999-02-02", stages: 2, hasPrerequisites: true }, orgMena);
+const quali = { type: "Qualification", description: "Spot in M" };
 const subT = { ...base, name: "Q", games: ["Valorant"], startDate: "2998-01-01", endDate: "2998-01-02", prizes: [quali] };
-await ok("sub tournament with qualification prize", "/organizer/tournaments", { ...subT, mainTournamentId: tt.tournamentId, minPlacement: 1 }, orgMena);
+await ok("sub tournament with qualification prize", "/organizer/tournaments", { ...subT, mainTournamentId: mt.tournamentId, minPlacement: 1 }, orgMena);
 await bad("qualification without a main tournament", "/organizer/tournaments", subT, orgMena);
+await bad("a tournament open to registration takes no qualifiers", "/organizer/tournaments",
+  { ...subT, mainTournamentId: tt.tournamentId, minPlacement: 1 }, orgMena);
 await bad("qualification below the qualifying place", "/organizer/tournaments",
-  { ...subT, prizes: [{ type: "Cash", amount: 1 }, quali], mainTournamentId: tt.tournamentId, minPlacement: 1 }, orgMena);
+  { ...subT, prizes: [{ type: "Cash", amount: 1 }, quali], mainTournamentId: mt.tournamentId, minPlacement: 1 }, orgMena);
 await ok("qualification for 1st with cash for 2nd", "/organizer/tournaments",
-  { ...subT, prizes: [quali, { type: "Cash", amount: 1 }], mainTournamentId: tt.tournamentId, minPlacement: 1 }, orgMena);
+  { ...subT, prizes: [quali, { type: "Cash", amount: 1 }], mainTournamentId: mt.tournamentId, minPlacement: 1 }, orgMena);
 await bad("2nd qualifies but 1st does not", "/organizer/tournaments",
-  { ...subT, prizes: [{ type: "Cash", amount: 1 }, quali], mainTournamentId: tt.tournamentId, minPlacement: 2 }, orgMena);
+  { ...subT, prizes: [{ type: "Cash", amount: 1 }, quali], mainTournamentId: mt.tournamentId, minPlacement: 2 }, orgMena);
+// 2 of the 4 places are taken by qualifiers: 3 more would not fit, 2 do
+r = await req("POST", "/organizer/tournaments", { ...subT, stages: 2, prizes: [quali, quali, quali], mainTournamentId: mt.tournamentId, minPlacement: 3 }, orgMena);
+check("qualifiers cannot send more teams than the places left", r.status === 409 && /at most 2/.test(r.body.error), JSON.stringify(r));
+await ok("qualifier filling the last places", "/organizer/tournaments",
+  { ...subT, prizes: [quali, quali], mainTournamentId: mt.tournamentId, minPlacement: 2 }, orgMena);
+await bad("no places left for another qualifier", "/organizer/tournaments", { ...subT, mainTournamentId: mt.tournamentId, minPlacement: 1 }, orgMena);
+r = await req("GET", `/tournaments/${mt.tournamentId}`);
+check("main tournament shows its qualifier places", r.body.hasPrerequisites === true && r.body.places === 4 && r.body.qualifierPlaces === 4, JSON.stringify(r.body).slice(0, 400));
+await bad("no direct registration for a qualifiers-only tournament", "/leader/registrations", { tournamentId: mt.tournamentId }, leadToken);
+r = await req("GET", "/tournaments?status=upcoming&hasPrerequisites=false&_end=500");
+check("registration list leaves out qualifiers-only tournaments", r.body.every((t) => !t.hasPrerequisites) && !r.body.some((t) => t.id === mt.tournamentId));
 await bad("physical prize with an amount", "/organizer/tournaments",
   { ...base, name: "X", games: ["Valorant"], prizes: [{ type: "Physical", amount: 5, description: "x" }] }, orgMena, 400);
 await ok("register team", "/leader/registrations", { tournamentId: tt.tournamentId }, leadToken);
@@ -346,9 +362,9 @@ r = await get("/tournaments?status=finished");
 check("tournament status filter", r.body.length > 0 && r.body.every((t) => t.status === "finished"));
 r = await get("/tournaments/1");
 check("tournament details", r.status === 200 && r.body.tournamentName && r.body.prizes.length > 0 && Array.isArray(r.body.qualifiers), JSON.stringify(r.body));
-r = await get("/tournaments/" + tt.tournamentId);
-check("details list the qualifying sub tournaments", r.body.qualifiers.length === 2, JSON.stringify(r.body));
-check("sub tournament names its main one", (await get("/tournaments/" + r.body.qualifiers[0].tournamentId)).body.qualifiesFor.tournamentId === tt.tournamentId);
+r = await get("/tournaments/" + mt.tournamentId);
+check("details list the qualifying sub tournaments", r.body.qualifiers.length === 3, JSON.stringify(r.body));
+check("sub tournament names its main one", (await get("/tournaments/" + r.body.qualifiers[0].tournamentId)).body.qualifiesFor.tournamentId === mt.tournamentId);
 r = await get("/tournaments/1/participants");
 check("participants have names and statuses", r.body.length > 1 && r.body.every((p) => p.name && p.status), JSON.stringify(r.body));
 check("alliance tournament participants", (await get(`/tournaments/${at.tournamentId}/participants`)).body[0]?.name === alliance);
@@ -470,7 +486,7 @@ await status("cancel someone else's", "DELETE", `/organizer/tournaments/${nt.tou
 await status("cancel tournament with registrations", "DELETE", `/organizer/tournaments/${nt.tournamentId}`, orgMena, 200);
 await status("cancelled tournament is gone", "GET", `/tournaments/${nt.tournamentId}`, null, 404);
 await status("cancel a finished tournament", "DELETE", "/organizer/tournaments/1", orgMena, 409);
-await status("cancel a main tournament with qualifiers", "DELETE", `/organizer/tournaments/${tt.tournamentId}`, orgMena, 409);
+await status("cancel a main tournament with qualifiers", "DELETE", `/organizer/tournaments/${mt.tournamentId}`, orgMena, 409);
 
 const atMatches = (await req("GET", `/matches?tournamentId=${at.tournamentId}`)).body;
 check("alliance matches drawn, one per game", atMatches.length === 3, JSON.stringify(atMatches));
@@ -565,6 +581,30 @@ await ok("prizes of the finished tournament", "/organizer/distribute-prizes", co
 body = (await req("GET", `/tournaments/${full.tournamentId}/standings`)).body;
 check("all 4 teams placed", body.map((x) => x.placement).sort().join() === "1,2,3,4", JSON.stringify(body));
 await bad("nothing left to complete", "/organizer/complete-round", complete, orgMena);
+
+// a qualifiers-only tournament starts once its qualifiers are done, even with places left empty
+const grand = await ok("qualifiers-only main", "/organizer/tournaments",
+  { ...base, name: "Grand " + stamp, startDate: "2999-08-01", endDate: "2999-08-02", stages: 2, games: ["Rocket League"], hasPrerequisites: true }, orgMena);
+const qual = await ok("its qualifier, top 2 go through", "/organizer/tournaments",
+  { ...base, name: "Qual " + stamp, startDate: "2999-07-01", endDate: "2999-07-01", stages: 1, games: ["Rocket League"],
+    prizes: [{ type: "Qualification", description: "Spot in Grand" }, { type: "Qualification", description: "Spot in Grand" }],
+    mainTournamentId: grand.tournamentId, minPlacement: 2 }, orgMena);
+const qualTeams = [`Crew2 ${stamp}`, `Crew3 ${stamp}`];
+for (const name of qualTeams) {
+  await ok("register for the qualifier", "/leader/registrations", { tournamentId: qual.tournamentId }, crew.get(name)[0]);
+  await ok("approve for the qualifier", "/organizer/registrations/decision", { tournamentId: qual.tournamentId, participant: name, approve: true }, orgMena);
+}
+const [qm] = (await req("GET", `/matches?tournamentId=${qual.tournamentId}`)).body;
+await lineups([qm]);
+await ok("complete the qualifier round", "/organizer/complete-round", { tournamentId: qual.tournamentId }, orgMena);
+await ok("qualifier result", "/organizer/match-results", { matchId: qm.id, winner: qm.team1 }, orgMena);
+check("main waits for its qualifiers", (await req("GET", `/matches?tournamentId=${grand.tournamentId}`)).body.length === 0);
+await ok("qualifier standings", "/organizer/standings", { tournamentId: qual.tournamentId }, orgMena);
+await ok("qualifier prizes", "/organizer/distribute-prizes", { tournamentId: qual.tournamentId }, orgMena);
+r = await req("GET", `/tournaments/${grand.tournamentId}/participants`);
+check("both qualified teams entered the main", r.body.length === 2 && r.body.every((x) => x.status === "approved" && qualTeams.includes(x.name)), JSON.stringify(r.body));
+r = await req("GET", `/matches?tournamentId=${grand.tournamentId}`);
+check("main drawn once its qualifier finished", r.body.length === 1 && qualTeams.includes(r.body[0].team1), JSON.stringify(r.body));
 
 // the same for an alliance tournament: 4 alliances of 3 one-player teams, one match per game and pairing
 const solo = new Map();   // team -> [leader token, [leader]]

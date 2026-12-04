@@ -9,53 +9,150 @@ const numbers = (v: Record<string, any>, ...keys: string[]) =>
   ({ ...v, ...Object.fromEntries(keys.filter((k) => v[k]).map((k) => [k, Number(v[k])])) });
 
 // ---------- organizer ----------
-/** One day per round: changing the start date or the stages sets the end date (it can still be edited). */
-function endFromStages(v: Record<string, any>, changed: string) {
-  const stages = Number(v.stages);
-  if ((changed !== "startDate" && changed !== "stages") || !v.startDate || !Number.isInteger(stages) || stages < 1) return {};
-  const end = new Date(`${v.startDate}T00:00:00Z`);
-  end.setUTCDate(end.getUTCDate() + stages - 1);
-  return { endDate: end.toISOString().slice(0, 10) };
-}
+/** One day per round. */
+const addDays = (day: string, days: number) => {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+const placeName = ["1st", "2nd", "3rd"];
+const row = { display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", margin: "6px 0" } as const;
 
 function CreateTournament({ run }: { run: Run }) {
-  const send = (v: Record<string, any>) => {
-    const prizes = [1, 2, 3].filter((i) => v[`type${i}`]).map((i) => ({
-      type: v[`type${i}`],
-      ...(v[`type${i}`] === "Cash" ? { amount: Number(v[`value${i}`]) } : { description: v[`value${i}`] }),
-    }));
+  return (
+    <Get path="/sponsors?_end=500">{(sponsors) => (<Get path="/ranks">{(ranks) => (
+      <Get path="/games?_end=500">{(games) => (<Get path="/venues?_end=500">{(venues) => (
+        <Get path="/organizer/tournaments?status=upcoming&_end=200">{(mine) => (
+          <TournamentForm run={run} sponsors={sponsors} ranks={ranks} games={games} mine={mine}
+            countries={[...new Set<string>(venues.map((v: any) => v.country))].filter((c) => c !== "Online").sort()} />
+        )}</Get>
+      )}</Get>)}</Get>
+    )}</Get>)}</Get>
+  );
+}
+
+function TournamentForm({ run, sponsors, ranks, games, countries, mine }: {
+  run: Run; sponsors: any[]; ranks: any[]; games: any[]; countries: string[]; mine: any[];
+}) {
+  const [v, setV] = useState({
+    name: "", kind: "team", game: "", allianceGames: [] as string[], startDate: "", stages: 3, endDate: "",
+    country: "", minimumRank: String(ranks[0]?.id ?? ""), sponsorId: "",
+    entry: "open" as "open" | "qualifiersOnly" | "qualifier", mainTournamentId: "", qualify: 1,
+    prizes: [{ type: "Cash", value: "" }, { type: "", value: "" }, { type: "", value: "" }],
+  });
+  const set = (patch: Partial<typeof v>) => setV((old) => {
+    const next = { ...old, ...patch };
+    // the end date follows the start date and the stages; it can still be changed by hand
+    if (("startDate" in patch || "stages" in patch) && next.startDate) next.endDate = addDays(next.startDate, next.stages - 1);
+    return next;
+  });
+  const places = 2 ** v.stages;
+
+  // a qualifier feeds one of the organizer's "qualifiers only" tournaments of the same type that starts after it
+  const mains = mine.filter((t: any) => t.hasPrerequisites && t.type === v.kind && (!v.endDate || t.startDate > v.endDate))
+    .map((t: any) => ({ ...t, left: t.places - t.qualifierPlaces }));
+  const main = mains.find((t: any) => String(t.id) === v.mainTournamentId);
+  const maxQualify = main ? Math.min(3, main.left, places) : 0;
+  const qualify = v.entry === "qualifier" && main ? Math.min(v.qualify, maxQualify) : 0;
+
+  const toggleGame = (g: string) => set({
+    allianceGames: v.allianceGames.includes(g) ? v.allianceGames.filter((x) => x !== g) : [...v.allianceGames, g],
+  });
+  const setPrize = (i: number, patch: object) => set({ prizes: v.prizes.map((p, k) => (k === i ? { ...p, ...patch } : p)) });
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const prizes = v.prizes.slice(0, Math.min(3, places)).map((p, i) => i < qualify
+      ? { type: "Qualification", description: `Spot in ${main.tournamentName}` }
+      : p.type === "Cash" ? { type: "Cash", amount: Number(p.value) }
+      : p.type ? { type: p.type, description: p.value } : null);
+    // places must be filled in order: stop at the first place without a prize
+    const firstEmpty = prizes.indexOf(null);
     run("POST", "/organizer/tournaments", {
       name: v.name, startDate: v.startDate, endDate: v.endDate, stages: v.stages, country: v.country,
       minimumRank: Number(v.minimumRank), sponsorId: Number(v.sponsorId),
-      games: String(v.games ?? "").split(",").map((g) => g.trim()).filter(Boolean),
-      prizes,
-      mainTournamentId: v.mainTournamentId ? Number(v.mainTournamentId) : undefined,
-      minPlacement: v.minPlacement,
+      games: v.kind === "team" ? [v.game].filter(Boolean) : v.allianceGames,
+      prizes: firstEmpty === -1 ? prizes : prizes.slice(0, firstEmpty),
+      hasPrerequisites: v.entry === "qualifiersOnly",
+      ...(v.entry === "qualifier" && main ? { mainTournamentId: main.id, minPlacement: qualify } : {}),
     });
   };
+
+  const select = (value: string, onChange: (x: string) => void, options: { value: string | number; label: string }[]) => (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">-</option>
+      {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
+  );
+
   return (
-    <Get path="/sponsors?_end=500">{(sponsors) => (
-      <Get path="/ranks">{(ranks) => (
-        <Get path="/organizer/tournaments?status=upcoming&_end=200">{(mine) => (
-          <Form submit="Create tournament" onSubmit={send} derive={endFromStages} fields={[
-            { name: "name", label: "Name" },
-            { name: "startDate", label: "Starts", type: "date" },
-            { name: "endDate", label: "Ends (filled in: one day per round)", type: "date" },
-            { name: "stages", label: "Stages (3 = 8 places)", type: "number" },
-            { name: "country", label: "Country" },
-            { name: "minimumRank", label: "Minimum rank", options: named(ranks) },
-            { name: "sponsorId", label: "Sponsor", options: named(sponsors) },
-            { name: "games", label: "Game(s), comma separated (1 = team, 3+ = alliance)" },
-            ...[1, 2, 3].flatMap((i): Field[] => [
-              { name: `type${i}`, label: `Prize ${i}`, options: ["Cash", "Physical", "Qualification"] },
-              { name: `value${i}`, label: "amount or description" },
-            ]),
-            { name: "mainTournamentId", label: "Qualifies into", options: mine.map((t: any) => ({ value: t.id, label: t.tournamentName })) },
-            { name: "minPlacement", label: "Top places that qualify", type: "number" },
-          ]} />
-        )}</Get>
-      )}</Get>
-    )}</Get>
+    <form onSubmit={submit} style={{ border: "1px solid #ccc", padding: 10 }}>
+      <div style={row}>
+        <label>Name <input value={v.name} onChange={(e) => set({ name: e.target.value })} /></label>
+        <label>Type {select(v.kind, (kind) => set({ kind, mainTournamentId: "" }),
+          [{ value: "team", label: "Team tournament (one game)" }, { value: "alliance", label: "Alliance tournament (3, 5... games)" }])}</label>
+        {v.kind === "team" ? (
+          <label>Game {select(v.game, (game) => set({ game }), games.map((g) => ({ value: g.name, label: `${g.name} (${g.teamSize} per team)` })))}</label>
+        ) : (
+          <span>Games ({v.allianceGames.length} chosen, pick an odd number from 3):{" "}
+            {games.map((g) => (
+              <label key={g.name} style={{ marginRight: 8 }}>
+                <input type="checkbox" checked={v.allianceGames.includes(g.name)} onChange={() => toggleGame(g.name)} />{g.name}
+              </label>
+            ))}
+          </span>
+        )}
+      </div>
+      <div style={row}>
+        <label>Places {select(String(v.stages), (s) => set({ stages: Number(s) || 1 }),
+          [1, 2, 3, 4, 5, 6].map((s) => ({ value: s, label: `${2 ** s} (${s} round${s > 1 ? "s" : ""})` })))}</label>
+        <label>Starts <input type="date" value={v.startDate} onChange={(e) => set({ startDate: e.target.value })} /></label>
+        <label>Ends <input type="date" value={v.endDate} onChange={(e) => set({ endDate: e.target.value })} /></label>
+        <i>(filled in: one day per round)</i>
+      </div>
+      <div style={row}>
+        <label>Country {select(v.country, (country) => set({ country }), countries.map((c) => ({ value: c, label: c })))}</label>
+        <label>Minimum rank {select(v.minimumRank, (minimumRank) => set({ minimumRank }), named(ranks))}</label>
+        <label>Sponsor {select(v.sponsorId, (sponsorId) => set({ sponsorId }), named(sponsors))}</label>
+      </div>
+      <div style={row}>
+        <b>Who takes part:</b>
+        {([["open", "Teams register"], ["qualifiersOnly", "Only through qualifier tournaments (has prerequisites)"],
+          ["qualifier", "Teams register, and the best qualify for another tournament"]] as const).map(([value, label]) => (
+          <label key={value}><input type="radio" checked={v.entry === value} onChange={() => set({ entry: value })} />{label}</label>
+        ))}
+      </div>
+      {v.entry === "qualifier" && (
+        <div style={row}>
+          {mains.length ? (
+            <>
+              <label>Qualifies into {select(v.mainTournamentId, (mainTournamentId) => set({ mainTournamentId }),
+                mains.map((t: any) => ({ value: t.id, label: `${t.tournamentName} (${t.left} of ${t.places} places left)` })))}</label>
+              {main && (maxQualify > 0 ? (
+                <label>Top places that qualify {select(String(qualify), (q) => set({ qualify: Number(q) || 1 }),
+                  Array.from({ length: maxQualify }, (_, i) => ({ value: i + 1, label: String(i + 1) })))}</label>
+              ) : <i>No places are left in {main.tournamentName}.</i>)}
+            </>
+          ) : <i>You have no upcoming {v.kind} tournament that takes qualifiers and starts after this one ends.</i>}
+        </div>
+      )}
+      <div style={row}>
+        <b>Prizes:</b>
+        {v.prizes.slice(0, Math.min(3, places)).map((p, i) => (
+          <span key={i}>
+            {placeName[i]}{" "}
+            {i < qualify ? <i>a place in {main.tournamentName}</i> : (
+              <>
+                {select(p.type, (type) => setPrize(i, { type }), [{ value: "Cash", label: "Cash" }, { value: "Physical", label: "Physical" }])}{" "}
+                {p.type && <input placeholder={p.type === "Cash" ? "amount" : "description"} value={p.value} size={12}
+                  onChange={(e) => setPrize(i, { value: e.target.value })} />}
+              </>
+            )}
+          </span>
+        ))}
+      </div>
+      <button type="submit">Create tournament</button>
+    </form>
   );
 }
 

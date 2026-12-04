@@ -159,6 +159,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND start_date > current_date) THEN
     RAISE EXCEPTION 'Registration is closed or the tournament does not exist';
   END IF;
+  IF EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND has_prerequisites) THEN
+    RAISE EXCEPTION 'Participants enter this tournament only through its qualifiers';
+  END IF;
   -- every place (2 ^ stages) is already approved
   IF (SELECT power(2, number_of_stages) FROM tournament WHERE tournament_id = p_tournament)
      <= (SELECT count(*) FROM teams_in_tournament WHERE tournament_id = p_tournament AND status = 'approved')
@@ -183,24 +186,51 @@ END $$;
 -- p_main_tournament / p_min_placement: makes this a sub tournament that qualifies into one of the organizer's own.
 DROP PROCEDURE IF EXISTS sp_create_tournament(varchar, varchar, date, date, int, varchar, int, int, varchar[], numeric[], int);
 --> statement-breakpoint
+DROP PROCEDURE IF EXISTS sp_create_tournament(varchar, varchar, date, date, int, varchar, int, int, varchar[], jsonb, int, int, int);
+--> statement-breakpoint
+-- p_has_prerequisites: participants enter only through qualifiers, so nobody registers directly.
 CREATE OR REPLACE PROCEDURE sp_create_tournament(
   p_organizer varchar, p_name varchar, p_start date, p_end date, p_stages int, p_country varchar,
   p_min_rank int, p_sponsor int, p_games varchar[], p_prizes jsonb,
-  p_main_tournament int, p_min_placement int, INOUT p_tournament int DEFAULT NULL)
+  p_main_tournament int, p_min_placement int, p_has_prerequisites boolean, INOUT p_tournament int DEFAULT NULL)
 LANGUAGE plpgsql AS $$
 DECLARE
   v_prize int;
   v_item jsonb;
   v_place bigint;
+  m tournament%ROWTYPE;
+  v_taken int;
 BEGIN
+  IF p_main_tournament IS NOT NULL THEN
+    SELECT * INTO m FROM tournament WHERE tournament_id = p_main_tournament AND organizer_name = p_organizer FOR UPDATE;
+    IF m.tournament_id IS NULL OR m.start_date <= p_end THEN
+      RAISE EXCEPTION 'The main tournament must be yours and start after this one ends';
+    END IF;
+    IF NOT m.has_prerequisites THEN
+      RAISE EXCEPTION '% does not take qualifiers', m.tournament_name;
+    END IF;
+    IF EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_main_tournament) THEN
+      RAISE EXCEPTION '% has already been drawn', m.tournament_name;
+    END IF;
+    -- the places qualifiers send may not exceed the places of the main tournament
+    SELECT coalesce(sum(min_placement), 0) INTO v_taken FROM tournament_prerequisites WHERE main_tournament = p_main_tournament;
+    IF v_taken + p_min_placement > power(2, m.number_of_stages) THEN
+      RAISE EXCEPTION '% has % places and qualifiers already fill %; at most % can qualify from this one',
+        m.tournament_name, power(2, m.number_of_stages)::int, v_taken, greatest(power(2, m.number_of_stages)::int - v_taken, 0);
+    END IF;
+    IF p_min_placement > power(2, p_stages) THEN
+      RAISE EXCEPTION 'This tournament has only % places, so at most % can qualify', power(2, p_stages)::int, power(2, p_stages)::int;
+    END IF;
+  END IF;
   IF coalesce(cardinality(p_games), 0) = 0 THEN
     RAISE EXCEPTION 'At least one game is required';
   END IF;
   IF jsonb_typeof(p_prizes) IS DISTINCT FROM 'array' OR jsonb_array_length(p_prizes) NOT BETWEEN 1 AND 3 THEN
     RAISE EXCEPTION 'Between one and three prizes are required';
   END IF;
-  INSERT INTO tournament (tournament_name, start_date, end_date, number_of_stages, country, minimum_rank, sponsor_id, organizer_name)
-  VALUES (p_name, p_start, p_end, p_stages, p_country, p_min_rank, p_sponsor, p_organizer)
+  INSERT INTO tournament (tournament_name, start_date, end_date, number_of_stages, country, minimum_rank, sponsor_id,
+                          organizer_name, has_prerequisites)
+  VALUES (p_name, p_start, p_end, p_stages, p_country, p_min_rank, p_sponsor, p_organizer, coalesce(p_has_prerequisites, false))
   RETURNING tournament_id INTO p_tournament;
 
   IF cardinality(p_games) = 1 THEN
@@ -211,10 +241,6 @@ BEGIN
   END IF;
 
   IF p_main_tournament IS NOT NULL THEN
-    IF NOT EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_main_tournament
-                      AND organizer_name = p_organizer AND start_date > p_end) THEN
-      RAISE EXCEPTION 'The main tournament must be yours and start after this one ends';
-    END IF;
     INSERT INTO tournament_prerequisites (main_tournament, sub_tournament, min_placement)
     VALUES (p_main_tournament, p_tournament, p_min_placement);
   END IF;
@@ -896,8 +922,15 @@ BEGIN
   IF v_approved > v_places THEN
     RAISE EXCEPTION 'The tournament is full (% places)', v_places;
   END IF;
-  -- draw round 1 once; registrations still waiting can no longer get a place
-  IF v_approved = v_places AND NOT EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament) THEN
+  -- draw round 1 once; registrations still waiting can no longer get a place. A tournament fed by
+  -- qualifiers also starts once every qualifier has handed out its places, even if some stay empty.
+  IF NOT EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament)
+     AND (v_approved = v_places
+          OR (v_approved >= 2
+              AND EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND has_prerequisites)
+              AND EXISTS (SELECT 1 FROM tournament_prerequisites WHERE main_tournament = p_tournament)
+              AND NOT EXISTS (SELECT 1 FROM tournament_prerequisites r JOIN prizes_in_tournament pt ON pt.tournament_id = r.sub_tournament
+                               WHERE r.main_tournament = p_tournament AND pt.status <> 'distributed'))) THEN
     CALL sp_build_round(p_tournament);
     UPDATE teams_in_tournament SET status = 'rejected' WHERE tournament_id = p_tournament AND status = 'pending';
     UPDATE alliances_in_tournament SET status = 'rejected' WHERE tournament_id = p_tournament AND status = 'pending';
