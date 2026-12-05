@@ -1,0 +1,143 @@
+# API reference
+
+Base address: `http://localhost:4000`. Bodies and responses are JSON.
+
+- **Login:** send `Authorization: Bearer <token>` with every route that is not public.
+- **Errors:** `{ "error": "message" }` with 400 (bad input), 401, 403 (not allowed), 404, 409 (breaks a rule) or 429.
+- **Success without data:** `{ "ok": true }`. Creating a game, venue, sponsor or referee returns 201 with the row.
+- **Times:** UTC (`2027-01-31T18:00:00Z`). Dates are `YYYY-MM-DD`.
+- **Lists marked "list":** accept `_start`, `_end`, `_sort`, `_order`, `column=value`, `column_like=text`; the total is in `x-total-count`.
+
+## Authentication and profile
+| Method and path | Who | Body | Returns |
+|---|---|---|---|
+| `POST /auth/signup` | Public | `username, email, password, role?, organizationName?` | `username, role` (201) |
+| `POST /auth/login` | Public | `username, password` | `token, username, role` |
+| `POST /auth/change-password` | Any | `currentPassword, newPassword` | a new `token, username, role` |
+| `GET /me` | Any | | profile; players also `points, rankName, team, alliance, isTeamLeader, isAllianceLeader` |
+| `PUT /me` (or `PATCH`) | Any | `email?, organizationName?` | updated profile |
+
+## Public reading
+| Method and path | Returns |
+|---|---|
+| `GET /health` | `ok` |
+| `GET /tournaments` (list) | `id, tournamentName, startDate, endDate, status, type, games, country, minimumRankName, sponsorName, organizerName, ...` |
+| `GET /tournaments/:id` | the above with `prizes, qualifiers, qualifiesFor` |
+| `GET /tournaments/:id/participants` | `name, status, placement, points, rankName` |
+| `GET /tournaments/:id/bracket` | `numberOfStages, rounds[{ round, matches }]` |
+| `GET /tournaments/:id/standings` | `placement, name, prize` |
+| `GET /matches` (list; also `team, player, from, to`) | match rows with names, `winner, completed, status` (`upcoming`, `awaiting result`, `played`) |
+| `GET /matches/:id` | match with `lineups, formerPlayers` |
+| `GET /teams` (list), `/teams/:name`, `/teams/:name/history` | team, `roster`, history |
+| `GET /alliances` (list), `/alliances/:name`, `/alliances/:name/history` | alliance, `teams`, history |
+| `GET /players/:username` | `username, points, rankName, team, isTeamLeader` |
+| `GET /leaderboards/players`, `/teams`, `/alliances` (list) | `position, name, points, rankName` |
+| `GET /games`, `/venues`, `/sponsors`, `/referees` (list), `/ranks` | lookup rows |
+
+## Player
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /player/team` | | `team` (`name, status, isLeader, leader, points, rankName`) or `null` |
+| `GET /player/matches` (list) | | match rows with `inLineup` |
+| `GET /player/stats` | | `points, rankName, matchesPlayed, matchesWon, winRatePct` |
+| `POST /player/teams` | `team` | creates a team led by the caller |
+| `POST /player/join-requests` | `team` | one pending request at a time (409 until it is cancelled or decided) |
+| `POST /player/team/leave` | | also cancels a pending request |
+
+## Team leader and alliance leader
+Role `player`; leadership is checked by the server.
+
+| Method and path | Body | Returns / effect |
+|---|---|---|
+| `GET /leader/join-requests` | | pending players |
+| `POST /leader/join-requests/decision` | `player, approve` | |
+| `POST /leader/members/remove` | `player` | |
+| `POST /leader/transfer` | `player` | hands over leadership |
+| `GET /leader/matches` (list) | | match rows with `playersNeeded, lineup` |
+| `POST /leader/lineups` | `matchId, players[]` | |
+| `GET /leader/short-lineups` | | `matchId, matchName, scheduledTime, playersNeeded, playersAssigned` for matches lacking players |
+| `GET /leader/registrations` | | team and alliance registrations with status and `drawn` (matches exist, so no withdrawal) |
+| `POST /leader/registrations` | `tournamentId` | team, or the alliance for alliance tournaments |
+| `DELETE /leader/registrations/:tournamentId` | | withdraws before the start, if no matches are scheduled |
+| `GET /leader/disputes` | | own disputes and outcomes |
+| `POST /leader/disputes` | `matchId, description` | |
+| `POST /leader/alliances` | `alliance` | creates an alliance |
+| `POST /leader/alliance-requests` | `alliance` | asks to join; one pending request at a time |
+| `POST /leader/alliance-teams/remove` | `team` | leave, cancel a request, or remove a team |
+| `GET /leader/alliance-requests` | | teams waiting (alliance leader) |
+| `POST /leader/alliance-requests/decision` | `team, approve` | alliance leader |
+| `POST /leader/alliance-lead` | `team` | alliance leader hands the lead to another accepted team |
+| `GET /leader/alliance-matches` | | upcoming matches with `ourTeam, otherTeams` |
+| `POST /leader/alliance-matches/team` | `matchId, team` | changes which team plays |
+
+## Organizer
+| Method and path | Body or query | Returns / effect |
+|---|---|---|
+| `GET /organizer/tournaments` (list) | | own tournaments with `pendingRegistrations, matchesWithoutResult, pendingDisputes` |
+| `POST /organizer/tournaments` | `name, startDate, endDate, stages, country, minimumRank, sponsorId, games[], prizes[{ type, amount?, description? }], hasPrerequisites?, mainTournamentId?, minPlacement?` | `tournamentId` |
+
+**Prerequisites.** `hasPrerequisites: true` makes a tournament take participants only through qualifiers: nobody registers
+directly. A qualifier names it with `mainTournamentId` and sends its top `minPlacement` places. The places all qualifiers
+send cannot exceed the main tournament's 2^stages places, and a qualifier cannot send more places than it has. The main
+tournament is drawn when it is full, or once every qualifier has distributed its prizes (with at least two participants).
+`GET /tournaments` rows carry `places, hasPrerequisites, qualifierPlaces`.
+| `PUT /organizer/tournaments/:id` | `name?, startDate?, endDate?, country?, minimumRank?, sponsorId?` | before the start only |
+| `PUT /organizer/tournaments/:id/prizes` | `prizes[{ type, amount?, description? }]` | replaces the 1st-3rd place prizes; before the start only |
+| `POST /organizer/start-tournament` | `tournamentId` | draws now with the approved participants (at least 2; byes for the best seeds); rejects waiting registrations |
+| `POST /organizer/match-results/correct` | `matchId, winner` | swaps a recorded winner while no later round has a result; redraws later rounds |
+| `DELETE /organizer/tournaments/:id` | | cancels if no match has a result |
+| `GET /organizer/registrations` | | pending registrations |
+| `POST /organizer/registrations/decision` | `tournamentId, participant, approve` | |
+| `PUT /organizer/matches/:id` | `venueId?, refereeId?` | unplayed matches |
+| `POST /organizer/match-results` | `matchId, winner` | |
+| `GET /organizer/disputes` (list) | | disputes on own tournaments |
+| `POST /organizer/disputes/decision` | `leader, matchId, uphold` | |
+| `POST /organizer/complete-round` | `tournamentId` | `matchesCompleted`: marks the current round's matches as played now so results can be recorded; every match needs full lineups |
+| `POST /organizer/standings` | `tournamentId` | |
+| `POST /organizer/distribute-prizes` | `tournamentId` | |
+
+**Brackets are automatic.** A tournament has 2^stages places. Approving the last one draws round 1 by seeding (points);
+recording the last result of a round draws the next. Round 1 is on the start date and the final on the end date, from
+12:00 UTC. A free venue and referee are filled in, and the organizer can change them. Upholding a dispute redraws later
+rounds if none of their matches has a result. Dates cannot change once matches exist.
+
+**Tournament status.** `upcoming` until the start date or the first played match, then `ongoing`, and `completed`
+once the prizes are distributed.
+
+**Disputes.** A result can be disputed until a match of a later round has a result or the prizes are distributed.
+While a dispute on an earlier round is pending, later results cannot be recorded and prizes cannot be distributed,
+so a dispute can always still be upheld.
+
+**Registrations close by themselves.** When round 1 is drawn, registrations still pending are rejected. Once the start
+date arrives, pending registrations are rejected too (the API checks at start-up and every hour), and approving one
+returns 409. At that point a tournament that is not full but has two or more participants is drawn with byes for the
+best seeds; one with fewer is marked `tooFewParticipants` in `GET /organizer/tournaments` for the organizer to cancel.
+
+**Overlapping dates.** A team cannot register for a tournament whose dates overlap another unfinished tournament it,
+or its alliance, is registered in; for an alliance tournament the same holds for the alliance and its teams.
+
+## Admin
+| Method and path | Body | Returns / effect |
+|---|---|---|
+| `POST /admin/admins` | `username, email, password` | |
+| `GET /admin/users` (list) | | `username, email, role, banned, date_created` |
+| `PUT /admin/users/:username` | `email?, password?` | |
+| `DELETE /admin/users/:username` | | refused if the account has history |
+| `POST /admin/ban` | `username, start, end` | `removedFromMatches` |
+| `GET /admin/bans` (list) | | `username, startDate, endDate, adminName, state` |
+| `DELETE /admin/bans/:username/:startDate` | | lifts a running or future ban |
+| `GET, POST /admin/games` and `GET, PUT, PATCH, DELETE /admin/games/:id` | `game_name, team_size, category, publisher` | `:id` is the game name |
+| same for `/admin/venues` | `venue_name, country, city, street` | |
+| same for `/admin/sponsors` | `sponsor_name, email, industry` | |
+| same for `/admin/referees` | `referee_name, email, certification_level, game` | |
+
+## Reports (admin)
+| Method and path | Returns |
+|---|---|
+| `GET /reports` | `name, title, type` for 8 simple and 3 complex reports |
+| `GET /reports/m1-...` to `m8-...` | one summary row |
+| `GET /reports/d1-team-standings` (list) | `tournament_name, placement, team_name, matches_played, matches_won` |
+| `GET /reports/d2-player-performance` (list) | `username, team_name, points, rank_name, matches_played, matches_won, win_rate_pct` |
+| `GET /reports/d3-tournament-overview` (list) | `organizer_name, sponsor_name, tournaments, matches, cash_prize_pool, non_cash_prizes` |
+
+Complex reports return at most 100 rows unless `_end` asks for more (500 at most).

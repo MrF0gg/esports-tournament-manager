@@ -1,0 +1,122 @@
+// Team leader and alliance leader. Tokens say "player": the procedures check leadership for changes,
+// and ledTeam / ledAlliance check it for reads.
+import { Router } from "express";
+import { many } from "../lib/db.js";
+import { ApiError, handle } from "../lib/errors.js";
+import { list } from "../lib/list.js";
+import { callProcedure, procedureRoute } from "../lib/procedure.js";
+import { array, bool, int, pathId, str } from "../lib/validate.js";
+import { currentUser, requireAuth } from "../middleware/auth.js";
+import { matchSelect } from "./matches.js";
+
+export const leaderRouter = Router();
+const leader = requireAuth("player");
+const post = (path: string, procedure: string, schema: Parameters<typeof procedureRoute>[4]) =>
+  procedureRoute(leaderRouter, path, "player", procedure, schema);
+
+post("/leader/join-requests/decision", "sp_decide_join_request", { player: str(50), approve: bool });
+post("/leader/members/remove", "sp_remove_member", { player: str(50) });
+post("/leader/transfer", "sp_transfer_leadership", { player: str(50) });
+post("/leader/registrations", "sp_register_tournament", { tournamentId: int() });
+post("/leader/lineups", "sp_set_lineup", { matchId: int(), players: array(str(50), 1, 20) });
+post("/leader/disputes", "sp_file_dispute", { matchId: int(), description: str(2000) });
+post("/leader/alliances", "sp_create_alliance", { alliance: str(100) });
+post("/leader/alliance-requests", "sp_request_join_alliance", { alliance: str(100) });
+post("/leader/alliance-requests/decision", "sp_decide_alliance_request", { team: str(100), approve: bool });
+post("/leader/alliance-teams/remove", "sp_remove_from_alliance", { team: str(100) });
+post("/leader/alliance-lead", "sp_transfer_alliance_lead", { team: str(100) });
+post("/leader/alliance-matches/team", "sp_choose_alliance_team", { matchId: int(), team: str(100) });
+
+// upcoming matches where the leader's team lacks players (for example after a ban)
+leaderRouter.get("/leader/short-lineups", leader, handle((req) => many(`
+  SELECT team_name AS "teamName", match_id AS "matchId", match_name AS "matchName", scheduled_time AS "scheduledTime",
+         players_needed AS "playersNeeded", players_assigned::int AS "playersAssigned"
+    FROM vw_short_lineups WHERE leader_name = $1 ORDER BY scheduled_time`, [currentUser(req).username])));
+
+// ---------- reads and withdrawal ----------
+/** The team the caller leads, or 403. */
+async function ledTeam(username: string): Promise<string> {
+  const [row] = await many("SELECT team_name FROM leader WHERE username = $1", [username]);
+  if (!row) throw new ApiError(403, "You do not lead a team");
+  return row.team_name;
+}
+
+/** The alliance the caller leads, or 403. */
+async function ledAlliance(username: string): Promise<string> {
+  const [row] = await many(
+    "SELECT a.alliance_name FROM alliance a JOIN leader l ON l.team_name = a.leading_team WHERE l.username = $1", [username]);
+  if (!row) throw new ApiError(403, "You do not lead an alliance");
+  return row.alliance_name;
+}
+
+leaderRouter.get("/leader/join-requests", leader, handle(async (req) => many(`
+  SELECT m.username, p.points, r.rank_name AS "rankName"
+    FROM member m JOIN player p ON p.username = m.username JOIN rank r ON r.rank_id = p.rank
+   WHERE m.team_name = $1 AND m.status = 'pending' ORDER BY m.username`,
+  [await ledTeam(currentUser(req).username)])));
+
+// registrations of the team, and of the alliance it belongs to
+leaderRouter.get("/leader/registrations", leader, handle(async (req) => many(`
+  SELECT t.tournament_id AS "tournamentId", t.tournament_name AS "tournamentName", t.start_date AS "startDate",
+         x.type, x.name, x.status, x.placement,
+         EXISTS (SELECT 1 FROM "match" m WHERE m.tournament_id = t.tournament_id) AS "drawn"
+    FROM (SELECT tournament_id, 'team' AS type, team_name AS name, status, placement
+            FROM teams_in_tournament WHERE team_name = $1
+          UNION ALL
+          SELECT aa.tournament_id, 'alliance', aa.alliance_name, aa.status, aa.placement
+            FROM alliances_in_tournament aa JOIN team te ON te.alliance_name = aa.alliance_name
+           WHERE te.team_name = $1 AND te.alliance_status = 'accepted') x
+    JOIN tournament t ON t.tournament_id = x.tournament_id
+   ORDER BY t.start_date DESC, t.tournament_id`,
+  [await ledTeam(currentUser(req).username)])));
+
+leaderRouter.delete("/leader/registrations/:tournamentId", leader, handle(async (req) => {
+  await callProcedure("sp_withdraw_registration", [currentUser(req).username, pathId(req.params.tournamentId)]);
+}));
+
+leaderRouter.get("/leader/disputes", leader, handle((req) => many(`
+  SELECT d.match_id AS "matchId", m.match_name AS "matchName", t.tournament_name AS "tournamentName",
+         d.date, d.status, d.description
+    FROM dispute d JOIN "match" m ON m.match_id = d.match_id JOIN tournament t ON t.tournament_id = m.tournament_id
+   WHERE d.leader_name = $1 ORDER BY d.date DESC`, [currentUser(req).username])));
+
+// the team's matches with its own lineup
+leaderRouter.get("/leader/matches", leader, handle(async (req, res) => list(req, res, `
+  SELECT x.*, g.team_size AS "playersNeeded",
+         ARRAY(SELECT pm.username::text FROM players_in_match pm
+                WHERE pm.match_id = x."id" AND pm.username IN (
+                  SELECT username FROM leader WHERE team_name = $1
+                  UNION ALL SELECT username FROM member WHERE team_name = $1 AND status = 'accepted')
+                ORDER BY 1) AS "lineup",
+         -- a result can be disputed until a later round is played or the prizes are distributed
+         (x.winner IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM "match" later JOIN teams_in_match lt ON lt.match_id = later.match_id
+                           WHERE later.tournament_id = x."tournamentId" AND later.round > x.round AND lt.winner IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM prizes_in_tournament pt
+                           WHERE pt.tournament_id = x."tournamentId" AND pt.status = 'distributed')) AS "canDispute"
+    FROM (${matchSelect}) AS x JOIN game g ON g.game_name = x.game
+   WHERE $1 IN (x.team1, x.team2)`,
+  ["scheduledTime", "status", "tournamentName", "game"], "scheduledTime", [await ledTeam(currentUser(req).username)])));
+
+leaderRouter.get("/leader/alliance-requests", leader, handle(async (req) => many(`
+  SELECT t.team_name AS "name", t.points, r.rank_name AS "rankName", l.username AS "leader"
+    FROM team t JOIN rank r ON r.rank_id = t.rank LEFT JOIN leader l ON l.team_name = t.team_name
+   WHERE t.alliance_name = $1 AND t.alliance_status = 'pending' ORDER BY t.team_name`,
+  [await ledAlliance(currentUser(req).username)])));
+
+// upcoming alliance-tournament matches: which of our teams plays, and which could play instead
+leaderRouter.get("/leader/alliance-matches", leader, handle(async (req) => many(`
+  SELECT x.*, ours.team_name AS "ourTeam",
+         ARRAY(SELECT c.team_name::text FROM team c
+                WHERE c.alliance_name = $1 AND c.alliance_status = 'accepted' AND c.team_name <> ours.team_name
+                  AND NOT EXISTS (SELECT 1 FROM "match" o JOIN teams_in_match om ON om.match_id = o.match_id
+                                   WHERE o.tournament_id = x."tournamentId" AND o.round = x.round
+                                     AND c.team_name IN (om.team1, om.team2)
+                                     AND (om.winner IS NOT NULL OR o.scheduled_time <= now() OR o.completed))
+                ORDER BY 1) AS "otherTeams"
+    FROM (${matchSelect}) AS x
+    JOIN alliance_tournament at ON at.tournament_id = x."tournamentId"
+    JOIN team ours ON ours.team_name IN (x.team1, x.team2) AND ours.alliance_name = $1 AND ours.alliance_status = 'accepted'
+   WHERE x."status" = 'upcoming'
+   ORDER BY x."scheduledTime", x."id"`,
+  [await ledAlliance(currentUser(req).username)])));

@@ -7,6 +7,7 @@
     "dev:frontend": "npm run dev -w frontend",
     "db:generate": "npm run generate -w database",
     "db:migrate": "npm run migrate -w database",
+    "db:seed": "npm run seed -w database",
     "db:studio": "npm run studio -w database"
   }
 }

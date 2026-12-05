@@ -5,8 +5,99 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1795865347208,
-      "tag": "0000_even_victor_mancha",
+      "when": 1796388592369,
+      "tag": "0000_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796388594148,
+      "tag": "0001_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796388595917,
+      "tag": "0002_ranks_and_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796390230259,
+      "tag": "0003_procedures",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796390505441,
+      "tag": "0004_alliance_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796391444506,
+      "tag": "0005_report_views",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796391648812,
+      "tag": "0006_prize_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796392103997,
+      "tag": "0007_qualification_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796393094003,
+      "tag": "0008_match_and_standing_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796393994054,
+      "tag": "0009_qualification_match_and_alerts",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796394342566,
+      "tag": "0010_leaving_and_ranks",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796419068812,
+      "tag": "0011_match_completed",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796420484624,
+      "tag": "0012_tournament_prerequisites_flag",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796423765370,
+      "tag": "0013_readable_messages",
       "breakpoints": true
     }
   ]

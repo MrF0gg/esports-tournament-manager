@@ -1,0 +1,64 @@
+// Public reading of teams: list, roster and history
+import { Router } from "express";
+import { many, one } from "../lib/db.js";
+import { handle } from "../lib/errors.js";
+import { list } from "../lib/list.js";
+
+export const teamRouter = Router();
+
+// only accepted members and alliance memberships are shown
+const teams = `
+  SELECT t.team_name AS "id", t.team_name AS "name", t.founding_date AS "foundingDate", t.points,
+         r.rank_name AS "rankName", l.username AS "leader",
+         CASE WHEN t.alliance_status = 'accepted' THEN t.alliance_name END AS "allianceName",
+         (SELECT count(*) FROM member m WHERE m.team_name = t.team_name AND m.status = 'accepted')::int
+           + (l.username IS NOT NULL)::int AS "numberOfPlayers"
+    FROM team t
+    JOIN rank r ON r.rank_id = t.rank
+    LEFT JOIN leader l ON l.team_name = t.team_name`;
+
+teamRouter.get("/teams", handle((req, res) => list(req, res, teams,
+  ["name", "foundingDate", "points", "rankName", "leader", "allianceName", "numberOfPlayers"])));
+
+const find = (name: string) => one(`SELECT * FROM (${teams}) AS t WHERE "name" = $1`, [name], "Team not found");
+
+teamRouter.get("/teams/:name", handle(async (req) => {
+  const team = await find(req.params.name);
+  const roster = await many(`
+    SELECT p.username, p.points, r.rank_name AS "rankName", x.leader AS "isLeader"
+      FROM (SELECT username, true AS leader FROM leader WHERE team_name = $1
+            UNION ALL
+            SELECT username, false FROM member WHERE team_name = $1 AND status = 'accepted') x
+      JOIN player p ON p.username = x.username
+      JOIN rank r ON r.rank_id = p.rank
+     ORDER BY x.leader DESC, p.username`, [team.name]);
+  return { ...team, roster };
+}));
+
+// tournaments the team registered for or played in, with its match record in each.
+// In alliance tournaments the placement belongs to the alliance, so it is empty here.
+teamRouter.get("/teams/:name/history", handle(async (req) => {
+  const team = await find(req.params.name);
+  const tournaments = await many(`
+    WITH played AS (
+      SELECT m.tournament_id, count(tm.winner)::int AS played,
+             count(*) FILTER (WHERE tm.winner = $1)::int AS won
+        FROM "match" m JOIN teams_in_match tm ON tm.match_id = m.match_id
+       WHERE $1 IN (tm.team1, tm.team2)
+       GROUP BY m.tournament_id),
+    entered AS (SELECT tournament_id, status, placement FROM teams_in_tournament WHERE team_name = $1)
+    SELECT t.tournament_id AS "tournamentId", t.tournament_name AS "tournamentName", t.start_date AS "startDate",
+           e.status AS "registrationStatus", e.placement,
+           COALESCE(p.played, 0) AS "matchesPlayed", COALESCE(p.won, 0) AS "matchesWon",
+           COALESCE(p.played - p.won, 0) AS "matchesLost"
+      FROM played p
+      FULL JOIN entered e USING (tournament_id)
+      JOIN tournament t USING (tournament_id)
+     ORDER BY t.start_date DESC, t.tournament_id`, [team.name]);
+  const total = (key: string) => tournaments.reduce((sum, t) => sum + t[key], 0);
+  return {
+    team: team.name,
+    matchesPlayed: total("matchesPlayed"), matchesWon: total("matchesWon"), matchesLost: total("matchesLost"),
+    tournaments,
+  };
+}));
