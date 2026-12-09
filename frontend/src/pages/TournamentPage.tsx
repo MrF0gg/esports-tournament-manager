@@ -1,115 +1,72 @@
-import { useEffect, useState } from "react";
-import { useOutletContext } from "react-router";
-import { api } from "../lib/apiClient";
-import type { AuthUser } from "../components/RoleGuard";
+// Tournaments: browse for everyone; register and track registrations for leaders; create and review for organizers
+import TournamentTable from "../components/tournaments/TournamentTable";
+import TournamentTableOperations from "../components/tournaments/TournamentTableOperations";
+import { Page, Panel, Tabs, useMe, useTab, useUser } from "../lib/pageKit";
+import MyRegistrationTable from "../components/tournaments/MyRegistrationTable";
+import MyTournamentTable from "../components/tournaments/MyTournamentTable";
+import MyTournamentTableOperations from "../components/tournaments/MyTournamentTableOperations";
+import { CreateTournament, RegistrationReview } from "./organizerTools";
 
-const PAGE = 10;
+// kept here too so other pages can keep importing them from "./TournamentPage"
+export { RegisterCell, useEligibility, useRegister } from "../components/tournaments/RegisterCell";
+
+function BrowseTournaments() {
+  return (
+    <Panel title="All tournaments" desc="Use the menu on a row to see the details or to register.">
+      <TournamentTableOperations />
+      <TournamentTable />
+    </Panel>
+  );
+}
+
+/** The leader's registrations, with withdraw while still allowed. */
+export function MyRegistrations() {
+  return (
+    <Panel title="My registrations" desc="Tournaments your team or alliance asked to enter. You can withdraw until the bracket is drawn.">
+      <MyRegistrationTable />
+    </Panel>
+  );
+}
+
+function MyTournaments() {
+  return (
+    <Panel title="My tournaments" desc="Use the menu on a tournament to manage its bracket, results, standings and prizes.">
+      <MyTournamentTableOperations />
+      <MyTournamentTable />
+    </Panel>
+  );
+}
+
+type Tab = "browse" | "registrations" | "mine" | "review" | "create";
 
 export default function TournamentsPage() {
-  const user = useOutletContext<AuthUser | null>();
-  const [rows, setRows] = useState<any[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(0);
-  const [status, setStatus] = useState("");
-  const [msg, setMsg] = useState<{ text: string; error: boolean } | null>(null);
+  const user = useUser();
+  const me = useMe();
+  const organizer = user?.role === "Organizer";
+  const leader = !!(me.data?.isTeamLeader || me.data?.isAllianceLeader);
+  const tabs = [
+    { id: "browse" as Tab, label: "Browse" },
+    { id: "registrations" as Tab, label: "My registrations", hidden: !leader },
+    { id: "mine" as Tab, label: "My tournaments", hidden: !organizer },
+    { id: "review" as Tab, label: "Registrations to review", hidden: !organizer },
+    { id: "create" as Tab, label: "New tournament", hidden: !organizer },
+  ];
+  const [tab, setTab] = useTab(tabs, organizer ? "mine" : "browse");
 
-  const load = () =>
-    api
-      .list("/tournaments", {
-        _start: page * PAGE,
-        _end: (page + 1) * PAGE,
-        _sort: "startDate",
-        _order: "asc",
-        status,
-      })
-      .then((r) => {
-        setRows(r.rows);
-        setTotal(r.total);
-      })
-      .catch((e) => setMsg({ text: e.message, error: true }));
-
-  useEffect(() => {
-    load();
-  }, [page, status]);
-
-  const register = (id: number) =>
-    api
-      .post("/leader/registrations", { tournamentId: id })
-      .then(() => {
-        setMsg({
-          text: "Registration sent, waiting for the organizer.",
-          error: false,
-        });
-        load();
-      })
-      .catch((e) => setMsg({ text: e.message, error: true }));
+  const intro = organizer
+    ? "Create tournaments, approve the teams that register, and run them to the final."
+    : leader
+      ? "Find a tournament and register your team or alliance. The organizer approves each registration."
+      : "Browse tournaments. Your team leader registers the team.";
 
   return (
-    <div>
-      {msg && (
-        <div
-          className={`auth-alert auth-alert--${msg.error ? "error" : "success"}`}
-        >
-          {msg.text}
-        </div>
-      )}
-      <select
-        value={status}
-        onChange={(e) => {
-          setPage(0);
-          setStatus(e.target.value);
-        }}
-      >
-        <option value="">All</option>
-        <option value="upcoming">Upcoming</option>
-        <option value="ongoing">Ongoing</option>
-        <option value="completed">Completed</option>
-      </select>
-      <table>
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Type</th>
-            <th>Games</th>
-            <th>Dates</th>
-            <th>Status</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((t) => (
-            <tr key={t.id}>
-              <td>{t.tournamentName}</td>
-              <td>{t.type}</td>
-              <td>{t.games}</td>
-              <td>
-                {t.startDate} → {t.endDate}
-              </td>
-              <td>{t.status}</td>
-              <td>
-                {user?.role === "Leader" &&
-                  t.status === "upcoming" &&
-                  !t.hasPrerequisites && (
-                    <button onClick={() => register(t.id)}>Register</button>
-                  )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <button disabled={page === 0} onClick={() => setPage(page - 1)}>
-        Prev
-      </button>
-      <span>
-        {" "}
-        {page + 1} / {Math.max(1, Math.ceil(total / PAGE))}{" "}
-      </span>
-      <button
-        disabled={(page + 1) * PAGE >= total}
-        onClick={() => setPage(page + 1)}
-      >
-        Next
-      </button>
-    </div>
+    <Page title="Tournaments" intro={intro}>
+      <Tabs tabs={tabs} active={tab} onChange={setTab} />
+      {tab === "browse" && <BrowseTournaments />}
+      {tab === "registrations" && <MyRegistrations />}
+      {tab === "mine" && <MyTournaments />}
+      {tab === "review" && <RegistrationReview />}
+      {tab === "create" && <CreateTournament onCreated={() => setTab("mine")} />}
+    </Page>
   );
 }

@@ -30,7 +30,10 @@ export interface HeaderProps {
 }
 
 function getInitials(name: string): string {
-  const parts = name.trim().split(/[\s_]+/).filter(Boolean);
+  const parts = name
+    .trim()
+    .split(/[\s_]+/)
+    .filter(Boolean);
   if (parts.length === 0) return "?";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
@@ -63,7 +66,10 @@ export function Header({
     if (!menuOpen) return;
 
     const handleMouseDown = (e: MouseEvent) => {
-      if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
+      if (
+        accountRef.current &&
+        !accountRef.current.contains(e.target as Node)
+      ) {
         setMenuOpen(false);
       }
     };
@@ -95,11 +101,6 @@ export function Header({
         >
           <Menu size={18} strokeWidth={2} aria-hidden="true" />
         </button>
-
-        <div className="header__title-group">
-          <h1 className="header__title">{title}</h1>
-          {subtitle ? <p className="header__subtitle">{subtitle}</p> : null}
-        </div>
       </div>
 
       <div className="header__right">
@@ -153,8 +154,9 @@ export function Header({
               ) : null}
             </span>
             <span
-              className={`header__profile-chevron ${menuOpen ? "header__profile-chevron--open" : ""
-                }`}
+              className={`header__profile-chevron ${
+                menuOpen ? "header__profile-chevron--open" : ""
+              }`}
               aria-hidden="true"
             >
               <ChevronDown size={15} strokeWidth={2} />

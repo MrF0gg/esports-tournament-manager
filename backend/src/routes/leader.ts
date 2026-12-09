@@ -8,6 +8,7 @@ import { callProcedure, procedureRoute } from "../lib/procedure.js";
 import { array, bool, int, pathId, str } from "../lib/validate.js";
 import { currentUser, requireAuth } from "../middleware/auth.js";
 import { matchSelect } from "./matches.js";
+import { tournamentSelect } from "./tournaments.js";
 
 export const leaderRouter = Router();
 const leader = requireAuth("player");
@@ -68,6 +69,34 @@ leaderRouter.get("/leader/registrations", leader, handle(async (req) => many(`
            WHERE te.team_name = $1 AND te.alliance_status = 'accepted') x
     JOIN tournament t ON t.tournament_id = x.tournament_id
    ORDER BY t.start_date DESC, t.tournament_id`,
+  [await ledTeam(currentUser(req).username)])));
+
+// upcoming tournaments, each with whether the leader can register now and, if not, why
+// (the same checks as sp_register_tournament and the minimum-rank triggers)
+leaderRouter.get("/leader/open-tournaments", leader, handle(async (req) => many(`
+  WITH me AS (
+    SELECT te.team_name, te.rank AS team_rank, al.alliance_name AS led_alliance, al.rank AS alliance_rank
+      FROM team te LEFT JOIN alliance al ON al.leading_team = te.team_name
+     WHERE te.team_name = $1)
+  SELECT t.*, r.reason, r.reason IS NULL AS "canRegister"
+    FROM (${tournamentSelect}) AS t CROSS JOIN me
+    CROSS JOIN LATERAL (SELECT CASE
+        WHEN EXISTS (SELECT 1 FROM teams_in_tournament x WHERE x.tournament_id = t."id" AND x.team_name = me.team_name)
+          OR EXISTS (SELECT 1 FROM alliances_in_tournament x WHERE x.tournament_id = t."id" AND x.alliance_name = me.led_alliance)
+          THEN 'Already registered'
+        WHEN t."hasPrerequisites" THEN 'Qualifiers only'
+        WHEN EXISTS (SELECT 1 FROM "match" m WHERE m.tournament_id = t."id") THEN 'Already started'
+        WHEN t."places" <=
+             (SELECT count(*) FROM teams_in_tournament x WHERE x.tournament_id = t."id" AND x.status = 'approved')
+           + (SELECT count(*) FROM alliances_in_tournament x WHERE x.tournament_id = t."id" AND x.status = 'approved') THEN 'Full'
+        WHEN t."type" = 'alliance' AND me.led_alliance IS NULL THEN 'Alliance leaders only'
+        WHEN CASE WHEN t."type" = 'alliance' THEN me.alliance_rank ELSE me.team_rank END < t."minimumRank" THEN 'Rank too low'
+        WHEN schedule_clash(t."id",
+               CASE WHEN t."type" = 'team' THEN me.team_name END::varchar,
+               CASE WHEN t."type" = 'alliance' THEN me.led_alliance END::varchar, false) IS NOT NULL THEN 'Dates clash'
+      END AS reason) r
+   WHERE t."startDate" > current_date
+   ORDER BY t."startDate", t."id"`,
   [await ledTeam(currentUser(req).username)])));
 
 leaderRouter.delete("/leader/registrations/:tournamentId", leader, handle(async (req) => {

@@ -20,6 +20,18 @@ import ChangePasswordPage from "../pages/ChangePassword";
 import SettingsPage from "../pages/SettingsPage";
 import ProfilePage from "../pages/ProfilePage";
 import TournamentsPage from "../pages/TournamentPage";
+import TournamentDetailPage from "../pages/TournamentDetailPage";
+import DashboardPage from "../pages/DashboardPage";
+import MatchesPage from "../pages/MatchesPage";
+import MatchDetailPage from "../pages/MatchDetailPage";
+import TeamsPage from "../pages/TeamsPage";
+import PlayersPage from "../pages/PlayersPage";
+import AlliancesPage from "../pages/AlliancesPage";
+import DisputesPage from "../pages/DisputesPage";
+import ModerationPage from "../pages/ModerationPage";
+import ReportsPage from "../pages/ReportsPage";
+import { GamesPage, RefereesPage, SponsorsPage, VenuesPage } from "../pages/CatalogPages";
+import { AllianceDetailPage, PlayerDetailPage, TeamDetailPage } from "../pages/ProfilesPages";
 
 const ALL_ROLES: UserRole[] = [
   "Player",
@@ -63,6 +75,11 @@ function getActiveItemIdFromPath(pathname: string): string {
     const match = section.items.find((item) => item.path === pathname);
     if (match) return match.id;
   }
+  // detail pages highlight the list they belong to, e.g. /tournaments/3 -> Tournaments
+  for (const section of DEFAULT_SIDEBAR_SECTIONS) {
+    const match = section.items.find((item) => pathname.startsWith(`${item.path}/`));
+    if (match) return match.id;
+  }
   return "dashboard";
 }
 
@@ -89,6 +106,13 @@ function ShellLayout() {
       setCurrentUser(devUser);
     }
   }, [searchParams, currentUser?.role]);
+
+  // the role changes when the user creates, joins or leaves a team (see refreshStoredUser)
+  useEffect(() => {
+    const update = () => setCurrentUser(getStoredUser());
+    window.addEventListener("auth-user-changed", update);
+    return () => window.removeEventListener("auth-user-changed", update);
+  }, []);
 
   const activeItemId = getActiveItemIdFromPath(location.pathname);
   const activeLabel =
@@ -157,7 +181,7 @@ export const router = createBrowserRouter([
           { path: "/home", element: <Navigate to="/dashboard" replace /> },
           {
             path: "/dashboard",
-            element: <div className="app-content-slot">Dashboard</div>,
+            element: <DashboardPage />,
           },
           { path: "/profile", element: <ProfilePage /> },
           { path: "/settings", element: <SettingsPage /> },
@@ -165,6 +189,12 @@ export const router = createBrowserRouter([
             path: "/change-password",
             element: <ChangePasswordPage embedded={false} />,
           },
+          // detail pages reached from links (public information)
+          { path: "/tournaments/:id", element: <TournamentDetailPage /> },
+          { path: "/matches/:id", element: <MatchDetailPage /> },
+          { path: "/teams/:name", element: <TeamDetailPage /> },
+          { path: "/alliances/:name", element: <AllianceDetailPage /> },
+          { path: "/players/:name", element: <PlayerDetailPage /> },
         ],
       },
 
@@ -182,7 +212,7 @@ export const router = createBrowserRouter([
           },
           {
             path: "/matches",
-            element: <div className="app-content-slot">Matches</div>,
+            element: <MatchesPage />,
           },
         ],
       },
@@ -193,11 +223,11 @@ export const router = createBrowserRouter([
         children: [
           {
             path: "/teams",
-            element: <div className="app-content-slot">Teams</div>,
+            element: <TeamsPage />,
           },
           {
             path: "/players",
-            element: <div className="app-content-slot">Players & Rankings</div>,
+            element: <PlayersPage />,
           },
         ],
       },
@@ -208,7 +238,7 @@ export const router = createBrowserRouter([
         children: [
           {
             path: "/alliances",
-            element: <div className="app-content-slot">Alliances</div>,
+            element: <AlliancesPage />,
           },
         ],
       },
@@ -219,7 +249,7 @@ export const router = createBrowserRouter([
         children: [
           {
             path: "/disputes",
-            element: <div className="app-content-slot">Disputes</div>,
+            element: <DisputesPage />,
           },
         ],
       },
@@ -230,15 +260,15 @@ export const router = createBrowserRouter([
         children: [
           {
             path: "/games",
-            element: <div className="app-content-slot">Games</div>,
+            element: <GamesPage />,
           },
           {
             path: "/venues",
-            element: <div className="app-content-slot">Venues</div>,
+            element: <VenuesPage />,
           },
           {
             path: "/sponsors",
-            element: <div className="app-content-slot">Sponsors & Prizes</div>,
+            element: <SponsorsPage />,
           },
         ],
       },
@@ -249,7 +279,7 @@ export const router = createBrowserRouter([
         children: [
           {
             path: "/referees",
-            element: <div className="app-content-slot">Referees</div>,
+            element: <RefereesPage />,
           },
         ],
       },
@@ -260,11 +290,11 @@ export const router = createBrowserRouter([
         children: [
           {
             path: "/moderation",
-            element: <div className="app-content-slot">Moderation & Bans</div>,
+            element: <ModerationPage />,
           },
           {
             path: "/reports",
-            element: <div className="app-content-slot">Reports</div>,
+            element: <ReportsPage />,
           },
         ],
       },

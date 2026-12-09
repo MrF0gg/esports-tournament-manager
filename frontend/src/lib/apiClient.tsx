@@ -94,4 +94,6 @@ export async function refreshStoredUser() {
   if (!token) return;
   const user = JSON.parse(store().getItem("user") ?? "{}");
   saveSession(token, { ...user, role: await loadUiRole() });
+  // lets the app shell update the sidebar for the new role
+  window.dispatchEvent(new Event("auth-user-changed"));
 }

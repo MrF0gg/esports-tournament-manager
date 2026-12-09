@@ -10,10 +10,12 @@ import {
 
 const THEME_STORAGE_KEY = "esports-arena-theme";
 
+/** The user's last choice; on a first visit, the computer's light/dark setting. */
 function getInitialTheme(): ThemeMode {
-  if (typeof window === "undefined") return "light";
+  if (typeof window === "undefined") return "dark";
   const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-  return stored === "dark" ? "dark" : "light";
+  if (stored === "dark" || stored === "light") return stored;
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
 export interface AppLayoutProps {
