@@ -1,38 +1,95 @@
 // One tournament: overview, bracket, participants, standings and prizes; organizer controls for its owner
 import { useParams } from "react-router";
 import {
-  Btn, fmtDay, fmtTime, MatchLink, Page, Panel, Pill, placeLabel, prizeText, Show, SideLink, StatusPill, Table, Tabs,
+  AllianceLink, Btn, fmtDay, fmtTime, MatchLink, Page, Panel, Pill, placeLabel, prizeText, Show, SideLink, StatusPill, Table, Tabs, TeamLink,
   TournamentLink, useData, useMe, useTab, useUser,
 } from "../lib/pageKit";
 import { ManageTournament, OrganizerMatches, RegistrationReview } from "./organizerTools";
 import { RegisterCell, useEligibility, useRegister } from "./TournamentPage";
 
+/** a team (or alliance) in the bracket, TBD while it is not known yet, with the alliance it belongs to; both link to their pages */
+function BracketName({ name, alliance, type = "team" }: { name: string | null; alliance?: string | null; type?: string }) {
+  return (
+    <span className="pg-bout__name">
+      {name ? <SideLink type={type} name={name} /> : <i className="pg-bout__tbd">TBD</i>}
+      {alliance && alliance !== name && <small className="pg-bout__alliance"><AllianceLink name={alliance} /></small>}
+    </span>
+  );
+}
+
+function BracketPairing({ p, alliance }: { p: any; alliance: boolean }) {
+  const planned = !p.matches.some((m: any) => m.id);
+  if (p.bye) {
+    return (
+      <div className="pg-bout pg-bout--bye">
+        <div className="pg-bout__side pg-bout__side--win"><BracketName name={p.sides[0]} alliance={alliance ? null : p.alliances[0]} type={alliance ? "alliance" : "team"} /></div>
+        <div className="pg-bout__side"><i className="pg-bout__tbd">Bye</i></div>
+        <div className="pg-bout__meta">No opponent: goes straight to the next round</div>
+      </div>
+    );
+  }
+  const sides = [0, 1].map((i) => (
+    <div key={i} className={`pg-bout__side ${p.winner && p.winner === p.sides[i] ? "pg-bout__side--win" : ""}`}>
+      <BracketName name={p.sides[i]} alliance={alliance ? null : p.alliances[i]} type={alliance ? "alliance" : "team"} />
+      {p.winner ? <span>{alliance ? p.score[i] : p.winner === p.sides[i] ? "W" : "L"}</span>
+        : alliance && p.score && <span>{p.score[i]}</span>}
+    </div>
+  ));
+  const when = (m: any) => (m.id ? <><MatchLink id={m.id} name={m.game} /> · {fmtTime(m.scheduledTime)}</> : <>{m.game} · TBD</>);
+  if (!alliance) {
+    return (
+      <div className={`pg-bout ${planned ? "pg-bout--tbd" : ""}`}>
+        {p.thirdPlace && <div className="pg-bout__label">Third place</div>}
+        {sides}
+        <div className="pg-bout__meta">{when(p.matches[0])}</div>
+      </div>
+    );
+  }
+  // alliance pairing: the two alliances with games won, then one line per game with the team each alliance sent
+  return (
+    <div className={`pg-bout ${planned ? "pg-bout--tbd" : ""}`}>
+      <div className="pg-bout__label">{p.label}</div>
+      {sides}
+      {p.matches.map((m: any, j: number) => {
+        const swap = m.id && m.team1Alliance === p.sides[1];
+        const left = swap ? m.team2 : m.team1, right = swap ? m.team1 : m.team2;
+        return (
+          <div key={m.id ?? j} className="pg-bout__game">
+            <div className="pg-bout__teams">
+              <span className={m.winner && m.winner === left ? "pg-bout__won" : ""}>{left ? <TeamLink name={left} /> : <i className="pg-bout__tbd">TBD</i>}</span>
+              <span className="pg-bout__vs">vs</span>
+              <span className={m.winner && m.winner === right ? "pg-bout__won" : ""}>{right ? <TeamLink name={right} /> : <i className="pg-bout__tbd">TBD</i>}</span>
+            </div>
+            <div className="pg-bout__when">{when(m)}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Bracket({ id }: { id: string }) {
   const bracket = useData<any>(`/tournaments/${id}/bracket`);
   return (
-    <Show from={bracket}>{(b) => !b.rounds.length ? (
-      <p className="pg-empty">The bracket is drawn once every place is approved, or when the organizer starts the tournament.</p>
-    ) : (
-      <div className="pg-bracket">
-        {b.rounds.map((r: any) => (
-          <div key={r.round} className="pg-round">
-            <h4>{r.round === b.numberOfStages ? "Final" : r.round === b.numberOfStages - 1 ? "Semi-finals" : `Round ${r.round}`}</h4>
-            {r.matches.map((m: any) => (
-              <div key={m.id} className="pg-bout">
-                {[m.team1, m.team2].map((side: string) => (
-                  <div key={side} className={`pg-bout__side ${m.winner === side ? "pg-bout__side--win" : ""}`}>
-                    <span>{side}</span>
-                    {m.winner && <span>{m.winner === side ? "W" : "L"}</span>}
-                  </div>
-                ))}
-                <div className="pg-bout__meta">
-                  <MatchLink id={m.id} name={m.game} /> · {fmtTime(m.scheduledTime)}
-                </div>
+    <Show from={bracket}>{(b) => (
+      <>
+        {!b.drawn && (
+          <p className="pg-empty">
+            Not drawn yet: the bracket is drawn on the start date, or earlier if the organizer starts the tournament.
+            Until then every place is TBD.
+          </p>
+        )}
+        <div className="pg-bracket">
+          {b.rounds.map((r: any) => (
+            <div key={r.round} className="pg-round">
+              <h4>{r.name}</h4>
+              <div className="pg-round__body">
+                {r.pairings.map((p: any, k: number) => <BracketPairing key={k} p={p} alliance={b.type === "alliance"} />)}
               </div>
-            ))}
-          </div>
-        ))}
-      </div>
+            </div>
+          ))}
+        </div>
+      </>
     )}</Show>
   );
 }

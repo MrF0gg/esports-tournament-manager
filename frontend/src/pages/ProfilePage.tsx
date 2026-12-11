@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { AuthUser } from "../components/RoleGuard";
 import { api } from "../lib/apiClient";
+import { fmtDate } from "../lib/pageKit";
 
 type ProfileTab = "matches" | "team" | "tournaments";
 
@@ -83,8 +84,7 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
-const formatDate = (value?: string | null) =>
-  value ? new Date(value).toLocaleDateString() : "-";
+const formatDate = fmtDate;
 
 const placementLabel = (p: number) =>
   p === 1

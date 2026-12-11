@@ -52,8 +52,10 @@ matchRouter.get("/matches/:id", handle(async (req) => {
       LEFT JOIN member m ON m.username = pm.username AND m.status = 'accepted'
      WHERE pm.match_id = $1 ORDER BY pm.username`, [id]);
   const of = (team: string) => players.filter((p) => p.team === team).map((p) => p.username);
+  const { team_size: playersNeeded } = await one(`SELECT g.team_size FROM "match" m JOIN game g ON g.game_name = m.game WHERE m.match_id = $1`, [id], "Match not found");
   return {
     ...match,
+    playersNeeded,
     lineups: [match.team1, match.team2].map((team) => ({ team, players: of(team) })),
     formerPlayers: players.filter((p) => p.team !== match.team1 && p.team !== match.team2).map((p) => p.username),
   };

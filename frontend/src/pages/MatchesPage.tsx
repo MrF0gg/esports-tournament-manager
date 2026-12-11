@@ -37,7 +37,12 @@ function LineupPicker({ match, roster, onSaved }: { match: any; roster: string[]
       <div>
         <p className="pg-item__title"><MatchLink id={match.id} name={match.matchName} /></p>
         <p className="pg-item__desc">{fmtTime(match.scheduledTime)} · {match.game} · pick {match.playersNeeded} players
+          {match.status === "awaiting result" && <>{" "}<Pill tone="warn">time passed: the result waits for the lineups</Pill></>}
           {" "}<Pill tone={short ? "warn" : "ok"}>{chosen.length} / {match.playersNeeded} chosen</Pill></p>
+        {roster.length < match.playersNeeded && (
+          <p className="pg-item__desc"><Pill tone="bad">Your team has only {roster.length} players: add members, or (in an alliance
+            tournament) ask your alliance leader to send another team to this game.</Pill></p>
+        )}
       </div>
       {act.banner}
       <div className="pg-checks">
@@ -51,9 +56,10 @@ function LineupPicker({ match, roster, onSaved }: { match: any; roster: string[]
   );
 }
 
-/** Team leader: choose who plays each upcoming match. */
+/** Team leader: choose who plays each match that still needs its result, including one whose time has
+ *  passed (a round drawn late): its result cannot be recorded until both lineups are full. */
 function Lineups({ team }: { team: string }) {
-  const matches = useData<any[]>("/leader/matches?status=upcoming");
+  const matches = useData<any[]>("/leader/matches?_end=500");
   const short = useData<any[]>("/leader/short-lineups");
   const roster = useData<any>(`/teams/${enc(team)}`);
   const reload = () => { matches.reload(); short.reload(); };
@@ -70,13 +76,16 @@ function Lineups({ team }: { team: string }) {
         </Panel>
       )}</Show>
       <Panel title="Lineups for upcoming matches" desc={`Choose which ${team} players play each match.`}>
-        <Show from={matches}>{(rows) => (
+        <Show from={matches}>{(all) => {
+          const rows = all.filter((m) => !m.winner && !m.completed);
+          return (
           <Show from={roster}>{(t) => rows.length === 0 ? <p className="pg-empty">No upcoming matches for your team.</p> : (
             <div className="pg-list">
               {rows.map((m) => <LineupPicker key={m.id} match={m} roster={t.roster.map((p: any) => p.username)} onSaved={reload} />)}
             </div>
           )}</Show>
-        )}</Show>
+          );
+        }}</Show>
       </Panel>
     </>
   );

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api, refreshStoredUser } from "../lib/apiClient";
 import {
-  AllianceLink, Btn, confirmThen, enc, Field, FormRow, Input, Page, Panel, Select, Show, Tabs, useAction,
+  AllianceLink, Btn, ConfirmBtn, enc, Field, FormRow, Input, Page, Panel, Select, Show, Tabs, useAction,
   useData, useMe, useTab, type Me,
 } from "../lib/pageKit";
 import AllianceTeamsTable from "../components/alliances/AllianceTeamsTable";
@@ -79,10 +79,11 @@ function MyAlliance({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           desc={leads ? "You lead this alliance. Choose which team plays each game on the Matches page (Alliance matches)."
             : `Led by ${d.leader} (${d.leadingTeam}).`}
           actions={!leads && (
-            <Btn kind="danger" disabled={act.busy} onClick={confirmThen(`Take ${myTeam} out of ${d.name}?`,
-              () => act.run(() => api.post("/leader/alliance-teams/remove", { team: myTeam }), "Your team left the alliance.", reload, () => void refreshStoredUser()))}>
+            <ConfirmBtn kind="danger" disabled={act.busy} title={`Take ${myTeam} out of ${d.name}?`} confirmLabel="Leave alliance"
+              question="Your team leaves the alliance and no longer plays its alliance tournaments."
+              onConfirm={() => act.run(() => api.post("/leader/alliance-teams/remove", { team: myTeam }), "Your team left the alliance.", reload, () => void refreshStoredUser())}>
               Leave alliance
-            </Btn>
+            </ConfirmBtn>
           )}>
           {act.banner}
           <AllianceTeamsTable teams={d.teams} leadingTeam={d.leadingTeam} myTeam={myTeam} leads={leads} onChange={reload} />

@@ -65,9 +65,11 @@ export default function MatchDetailPage() {
                     <Pill tone={m.winner === l.team ? "ok" : "bad"}>
                       {m.winner === l.team ? "Won" : "Lost"}
                     </Pill>
+                  ) : l.players.length < m.playersNeeded ? (
+                    <Pill tone="warn">Lineup not full</Pill>
                   ) : undefined
                 }
-                desc={`${l.players.length} player(s) in the lineup`}
+                desc={`${l.players.length} of ${m.playersNeeded} players in the lineup`}
               >
                 {l.players.length ? (
                   <div className="pg-list">

@@ -94,6 +94,8 @@ leaderRouter.get("/leader/open-tournaments", leader, handle(async (req) => many(
         WHEN schedule_clash(t."id",
                CASE WHEN t."type" = 'team' THEN me.team_name END::varchar,
                CASE WHEN t."type" = 'alliance' THEN me.led_alliance END::varchar, false) IS NOT NULL THEN 'Dates clash'
+        WHEN side_cannot_field(t."id", CASE WHEN t."type" = 'alliance' THEN me.led_alliance ELSE me.team_name END::varchar)
+             IS NOT NULL THEN 'Not enough players'
       END AS reason) r
    WHERE t."startDate" > current_date
    ORDER BY t."startDate", t."id"`,

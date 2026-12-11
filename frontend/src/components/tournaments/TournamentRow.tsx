@@ -21,7 +21,7 @@ function TournamentRow({
   onRegistered: () => void;
 }) {
   const navigate = useNavigate();
-  const { isRegistering, registerTournament } =
+  const { registerTournament } =
     useRegisterTournament(onRegistered);
 
   const {
@@ -97,7 +97,7 @@ function TournamentRow({
           <Modal.Window name="register">
             <ConfirmAction
               title={`Register for ${tournamentName}`}
-              confirmLabel={isRegistering ? "Registering…" : "Register"}
+              confirmLabel="Register"
               onConfirm={() => registerTournament(tournamentId)}
             >
               Your {type === "alliance" ? "alliance" : "team"} will ask to enter

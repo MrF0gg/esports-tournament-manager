@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import ChangePasswordPage from "./ChangePassword";
-import { api } from "../lib/apiClient";
+import { api, renameStoredUser } from "../lib/apiClient";
+import { fmtDate } from "../lib/pageKit";
 
 type SettingsTab = "profile" | "security";
 
@@ -36,6 +37,7 @@ export default function SettingsPage() {
     const [loadError, setLoadError] = useState("");
 
     // editable fields (the backend only lets these change)
+    const [username, setUsername] = useState("");
     const [email, setEmail] = useState("");
     const [organizationName, setOrganizationName] = useState("");
     const [message, setMessage] = useState<Message>(null);
@@ -43,6 +45,7 @@ export default function SettingsPage() {
 
     const fillForm = (profile: Me) => {
         setMe(profile);
+        setUsername(profile.username);
         setEmail(profile.email);
         setOrganizationName(profile.organizationName ?? "");
     };
@@ -61,7 +64,8 @@ export default function SettingsPage() {
         if (!me) return;
 
         // send only what changed; the backend answers 400 "Nothing to change" otherwise
-        const changes: { email?: string; organizationName?: string } = {};
+        const changes: { username?: string; email?: string; organizationName?: string } = {};
+        if (username.trim() !== me.username) changes.username = username.trim();
         if (email.trim() !== me.email) changes.email = email.trim();
         if (me.role === "organizer" && organizationName.trim() !== (me.organizationName ?? "")) {
             changes.organizationName = organizationName.trim();
@@ -74,10 +78,13 @@ export default function SettingsPage() {
         setIsSaving(true);
         setMessage(null);
         try {
-            fillForm(await api.put<Me>("/me", changes)); // PUT /me returns the updated profile
+            // PUT /me returns the updated profile, plus a new token when the username changed
+            const updated = await api.put<Me & { token?: string }>("/me", changes);
+            if (updated.token) renameStoredUser(updated.token, updated.username);
+            fillForm(updated);
             showMessage("Your account was updated.");
         } catch (err: any) {
-            showMessage(err.message, true); // e.g. "Email already in use"
+            showMessage(err.message, true); // e.g. "Email already in use" or "Username already in use"
         } finally {
             setIsSaving(false);
         }
@@ -135,13 +142,22 @@ export default function SettingsPage() {
                         <form className="settings-card" onSubmit={handleSave} noValidate>
                             <div className="settings-card__header">
                                 <h3>Account & Profile</h3>
-                                <p>Your username and role are fixed. You can change your email{me.role === "organizer" ? " and organization name" : ""}.</p>
+                                <p>You can change your username and email{me.role === "organizer" ? " and organization name" : ""}. Your role is fixed.</p>
                             </div>
 
                             <div className="settings-grid">
                                 <div className="auth-field">
                                     <label className="auth-field__label" htmlFor="settings-username">Username</label>
-                                    <input id="settings-username" className="auth-input" value={me.username} readOnly disabled />
+                                    <input
+                                        id="settings-username"
+                                        className="auth-input"
+                                        value={username}
+                                        onChange={(e) => setUsername(e.target.value)}
+                                        autoComplete="username"
+                                        minLength={3}
+                                        maxLength={50}
+                                    />
+                                    <span className="auth-field__hint">3-50 letters, digits, _ . or -. Your other sessions sign out when it changes.</span>
                                 </div>
 
                                 <div className="auth-field">
@@ -185,13 +201,13 @@ export default function SettingsPage() {
                             <div className="settings-grid">
                                 <div className="auth-field">
                                     <label className="auth-field__label">Member since</label>
-                                    <input className="auth-input" value={new Date(me.dateCreated).toLocaleDateString()} readOnly disabled />
+                                    <input className="auth-input" value={fmtDate(me.dateCreated)} readOnly disabled />
                                 </div>
 
                                 {me.role === "admin" && me.appointedDate && (
                                     <div className="auth-field">
                                         <label className="auth-field__label">Admin since</label>
-                                        <input className="auth-input" value={new Date(me.appointedDate).toLocaleDateString()} readOnly disabled />
+                                        <input className="auth-input" value={fmtDate(me.appointedDate)} readOnly disabled />
                                     </div>
                                 )}
 

@@ -95,7 +95,7 @@ export default function LoginPage() {
 
             <div className="auth-field">
               <label className="auth-field__label" htmlFor="login-identifier">
-                Username
+                Username or email
               </label>
               <input
                 id="login-identifier"

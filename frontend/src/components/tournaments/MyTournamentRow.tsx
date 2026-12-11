@@ -40,7 +40,7 @@ function MyTournamentRow({ tournament, onChange }: { tournament: any; onChange: 
           <Modal.Window name="cancel">
             <ConfirmAction title={`Cancel ${tournamentName}`} confirmLabel="Cancel tournament" danger
               onConfirm={async () => { await api.del(`/organizer/tournaments/${id}`); onChange(); }}>
-              The tournament is deleted for everyone, with its registrations. This cannot be undone.
+              The tournament is deleted for everyone, with its registrations and matches. This cannot be undone, and is only possible before any result is recorded.
             </ConfirmAction>
           </Modal.Window>
         </Menus.Menu>

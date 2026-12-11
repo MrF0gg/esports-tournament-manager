@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api, refreshStoredUser } from "../lib/apiClient";
 import {
-  AllianceLink, Btn, confirmThen, enc, Field, fmtDay, FormRow, Input, Page, Panel, Select, Show, StatusPill,
+  AllianceLink, Btn, ConfirmBtn, enc, Field, fmtDay, FormRow, Input, Page, Panel, Select, Show, StatusPill,
   Table, Tabs, TeamLink, TournamentLink, useAction, useData, useMe, useTab, placeLabel, type Me,
 } from "../lib/pageKit";
 import RosterTable from "../components/teams/RosterTable";
@@ -119,8 +119,11 @@ function MyTeam({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           <Panel title={<TeamLink name={team.name} />}
             desc={team.isLeader ? "You lead this team." : `You are a member. Led by ${team.leader}.`}
             actions={!team.isLeader && (
-              <Btn kind="danger" disabled={act.busy} onClick={confirmThen(`Leave ${team.name}?`,
-                () => act.run(() => api.post("/player/team/leave"), `You left ${team.name}.`, reload, () => void refreshStoredUser()))}>Leave team</Btn>
+              <ConfirmBtn kind="danger" disabled={act.busy} title={`Leave ${team.name}?`} confirmLabel="Leave team"
+                question="You leave the team and its upcoming lineups. To come back, you need to ask to join again."
+                onConfirm={() => act.run(() => api.post("/player/team/leave"), `You left ${team.name}.`, reload, () => void refreshStoredUser())}>
+                Leave team
+              </ConfirmBtn>
             )}>
             {act.banner}
             {team.isLeader && <p className="pg-muted">To leave, first make another player the leader.</p>}

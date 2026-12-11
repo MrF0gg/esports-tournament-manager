@@ -43,26 +43,35 @@ authRouter.post("/auth/signup", handle(async (req, res) => {
 }));
 
 authRouter.post("/auth/login", handle(async (req) => {
-  const b = parse({ username: str(50), password: secret }, req.body);
-  const key = `${req.ip}|${b.username}`;
+  // "username" holds a username or an email: usernames cannot contain "@", so an "@" means an email
+  const b = parse({ username: str(255), password: secret }, req.body);
+  const byEmail = b.username.includes("@");
+  const key = `${req.ip}|${b.username.toLowerCase()}`;
   checkAttempts(key);
 
-  const { rows } = await pool.query("SELECT password FROM users WHERE username = $1", [b.username]);
-  // the hash is always compared first (even for unknown names), then the name must exist
+  const { rows } = await pool.query<{ username: string; password: string }>(
+    byEmail
+      // emails are stored in lower case; an exact match wins over one differing only in case
+      ? "SELECT username, password FROM users WHERE lower(email) = lower($1) ORDER BY email = $1 DESC LIMIT 1"
+      : "SELECT username, password FROM users WHERE username = $1",
+    [b.username],
+  );
+  // the hash is always compared first (even for unknown names), then the account must exist
   if (!(await checkPassword(b.password, rows[0]?.password)) || !rows[0]) {
     recordFailure(key);
-    throw new ApiError(401, "Invalid username or password");
+    throw new ApiError(401, "Invalid username, email or password");
   }
   clearFailures(key);
+  const name = rows[0].username;
 
   // keep the stored flag (an attribute of User in the design) in step with the ban periods
   await pool.query(`UPDATE users SET banned = EXISTS (SELECT 1 FROM banned_users b
-    WHERE b.username = users.username AND now() BETWEEN b.start_date AND b.end_date) WHERE username = $1`, [b.username]);
-  const account = (await accountState(b.username))!;
+    WHERE b.username = users.username AND now() BETWEEN b.start_date AND b.end_date) WHERE username = $1`, [name]);
+  const account = (await accountState(name))!;
   if (account.bannedUntil) throw bannedError(account.bannedUntil);
   if (!account.role) throw new ApiError(403, "This account has no role");
 
-  const user = { username: b.username, role: account.role };
+  const user = { username: name, role: account.role };
   return { token: signToken(user, account.stamp), ...user };
 }));
 

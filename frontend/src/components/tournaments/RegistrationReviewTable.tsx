@@ -31,7 +31,7 @@ function RegistrationReviewRow({ reg, showTournament, onChange }: { reg: any; sh
           </Menus.List>
           <Modal.Window name="approve">
             <ConfirmAction title={`Approve ${participant}`} confirmLabel="Approve" onConfirm={decide(true)}>
-              {participant} gets a place in {tournamentName}. The bracket is drawn once every place is approved.
+              {participant} gets a place in {tournamentName}. The bracket is drawn on the start date, or earlier if you press Start now.
             </ConfirmAction>
           </Modal.Window>
           <Modal.Window name="reject">

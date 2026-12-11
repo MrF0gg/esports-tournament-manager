@@ -1,6 +1,8 @@
 import {
   createContext,
   useContext,
+  useEffect,
+  useLayoutEffect,
   useState,
   type MouseEvent,
   type ReactNode,
@@ -9,7 +11,8 @@ import { createPortal } from "react-dom";
 import { EllipsisVertical } from "lucide-react";
 import { useOutsideClick } from "../../hooks/useOutsideClick";
 
-type Position = { x: number; y: number };
+// x: distance from the right edge; y: top when the list opens below the toggle; above: the toggle's top
+type Position = { x: number; y: number; above: number };
 
 const MenusContext = createContext<{
   openId: string | number;
@@ -47,6 +50,7 @@ function Toggle({ id }: { id: string | number }) {
     setPosition({
       x: window.innerWidth - rect.width - rect.x,
       y: rect.y + rect.height + 8,
+      above: rect.y,
     });
     openId === "" || openId !== id ? open(id) : close();
   }
@@ -66,14 +70,42 @@ function Toggle({ id }: { id: string | number }) {
 function List({ id, children }: { id: string | number; children: ReactNode }) {
   const { openId, position, close } = useContext(MenusContext);
   const ref = useOutsideClick<HTMLUListElement>(close, false);
+  const isOpen = openId === id && !!position;
+  const [place, setPlace] = useState<{ top: number; right: number } | null>(null);
 
-  if (openId !== id || !position) return null;
+  // open below the toggle; when that would run past the bottom of the window, open above it instead.
+  // It also stays inside the window sideways.
+  useLayoutEffect(() => {
+    if (!isOpen || !ref.current) return setPlace(null);
+    const { offsetHeight: height, offsetWidth: width } = ref.current;
+    const margin = 8;
+    setPlace({
+      top: position!.y + height <= window.innerHeight - margin
+        ? position!.y
+        : Math.max(margin, position!.above - margin - height),
+      right: Math.max(margin, Math.min(position!.x, window.innerWidth - width - margin)),
+    });
+  }, [isOpen, position, ref]);
+
+  // the list is fixed to the window: close it when the page scrolls or resizes, so it never floats away from its row
+  useEffect(() => {
+    if (!isOpen) return;
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [isOpen, close]);
+
+  if (!isOpen) return null;
 
   return createPortal(
     <ul
       className="ui-menu__list"
       ref={ref}
-      style={{ right: position.x, top: position.y }}
+      // hidden for the first paint, until its height is known
+      style={place ? { right: place.right, top: place.top } : { right: position!.x, top: position!.y, visibility: "hidden" }}
     >
       {children}
     </ul>,

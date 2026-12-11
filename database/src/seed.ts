@@ -2,6 +2,7 @@ import { inArray, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { db as root, pool } from "./index.js";
 import * as s from "./schema.js";
+import { seedAlliances } from "./seed-alliances.js";
 
 const d = (iso: string) => new Date(iso + "T00:00:00Z");
 const addDays = (dt: Date, n: number, hours = 0) => new Date(dt.getTime() + n * 86400000 + hours * 3600000);
@@ -103,8 +104,10 @@ const teamNames = [
 const firstNames = ["Adel", "Basma", "Chady", "Doaa", "Emad", "Farida", "Gamal", "Hana"];
 const lastNames = ["Aziz", "Barakat", "Darwish", "Ezzat", "Fahmy", "Ghanem", "Habib", "Ismail", "Khattab", "Maher"];
 const extraHandles = lastNames.flatMap((l) => firstNames.map((f) => `${f}_${l}`));
+// a sixth player for each of the 20 teams, so every team can field the biggest game (6 players)
+const sixthHandles = lastNames.flatMap((l) => ["Ibrahim", "Jasmin"].map((f) => `${f}_${l}`));
 
-// 5 players per team, first handle of every team is the team leader
+// 5 players per team (plus a sixth from sixthHandles), first handle of every team is the team leader
 const handles = [
   "Ahmed_Nasr", "Omar_Khalil", "Youssef_Adel", "Karim_Salah", "Mostafa_Hany",
   "Mahmoud_Tarek", "Hassan_Fouad", "Ali_Mansour", "Ziad_Hamdy", "Sherif_Gamal",
@@ -119,7 +122,9 @@ const handles = [
 async function seed(db: Parameters<Parameters<typeof root.transaction>[0]>[0]) {
   const teamHandles = [...handles, ...extraHandles.slice(0, 60)];
   const freeHandles = extraHandles.slice(60);
-  const everyone = [...teamHandles, ...freeHandles];
+  const everyone = [...teamHandles, ...freeHandles, ...sixthHandles];
+  // the team's players, leader first: five from teamHandles and its sixth player
+  const rosterOf = (i: number) => [...teamHandles.slice(i * 5, i * 5 + 5), sixthHandles[i]];
 
   await db.execute(sql`TRUNCATE users, game, venue, sponsor, prize, referee, team, alliance, tournament RESTART IDENTITY CASCADE`);
 
@@ -146,7 +151,7 @@ async function seed(db: Parameters<Parameters<typeof root.transaction>[0]>[0]) {
   })));
   await db.insert(s.leaders).values(teamNames.map((t, i) => ({ username: teamHandles[i * 5], teamName: t })));
   await db.insert(s.members).values(
-    teamNames.flatMap((t, i) => teamHandles.slice(i * 5 + 1, i * 5 + 5).map((h) => ({ username: h, teamName: t, status: "accepted" }))),
+    teamNames.flatMap((t, i) => rosterOf(i).slice(1).map((h) => ({ username: h, teamName: t, status: "accepted" }))),
   );
   const allianceTeams = [teamNames.slice(0, 4), teamNames.slice(4, 8)];
   const allianceNames = ["Nile Federation", "Desert Coalition"];
@@ -215,7 +220,7 @@ async function seed(db: Parameters<Parameters<typeof root.transaction>[0]>[0]) {
     const size = gameRows.find((g) => g.gameName === game)!.teamSize;
     const lineup = teamsIn.flatMap((t) => {
       const i = teamNames.indexOf(t);
-      return teamHandles.slice(i * 5, i * 5 + size);
+      return rosterOf(i).slice(0, size);
     });
     await db.insert(s.playerMatches).values(lineup.map((u) => ({ matchId: m.matchId, username: u })));
     return m;
@@ -385,6 +390,9 @@ async function seed(db: Parameters<Parameters<typeof root.transaction>[0]>[0]) {
       await insertMatch(id, `${name} - Semi-final 2`, addDays(start, 0, 15), 1, null, game, vs[1].venueId, [teamNames[2], teamNames[3]]);
     }
   }
+
+  // many more alliances, their teams and players, and alliance tournaments (finished, running, upcoming)
+  await seedAlliances(db, { today, password: userPw, existingHandles: everyone, disputes, gameRows });
 
   await db.insert(s.disputes).values(disputes.map((x) => ({
     leaderName: x.leader, matchId: x.matchId, description: x.text, status: x.status, date: x.date,

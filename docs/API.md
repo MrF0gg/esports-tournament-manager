@@ -12,10 +12,10 @@ Base address: `http://localhost:4000`. Bodies and responses are JSON.
 | Method and path | Who | Body | Returns |
 |---|---|---|---|
 | `POST /auth/signup` | Public | `username, email, password, role?, organizationName?` | `username, role` (201) |
-| `POST /auth/login` | Public | `username, password` | `token, username, role` |
+| `POST /auth/login` | Public | `username` (a username or an email), `password` | `token, username, role` |
 | `POST /auth/change-password` | Any | `currentPassword, newPassword` | a new `token, username, role` |
 | `GET /me` | Any | | profile; players also `points, rankName, team, alliance, isTeamLeader, isAllianceLeader` |
-| `PUT /me` (or `PATCH`) | Any | `email?, organizationName?` | updated profile |
+| `PUT /me` (or `PATCH`) | Any | `username?, email?, organizationName?` | updated profile; with a new `token` when the username changed (older sessions end) |
 
 ## Public reading
 | Method and path | Returns |
@@ -79,7 +79,8 @@ Role `player`; leadership is checked by the server.
 **Prerequisites.** `hasPrerequisites: true` makes a tournament take participants only through qualifiers: nobody registers
 directly. A qualifier names it with `mainTournamentId` and sends its top `minPlacement` places. The places all qualifiers
 send cannot exceed the main tournament's 2^stages places, and a qualifier cannot send more places than it has. The main
-tournament is drawn when it is full, or once every qualifier has distributed its prizes (with at least two participants).
+tournament is drawn on its start date once every qualifier has distributed its prizes (with at least two participants),
+or earlier with `start-tournament`. A full tournament is never drawn before its start date unless its organizer starts it.
 `GET /tournaments` rows carry `places, hasPrerequisites, qualifierPlaces`.
 | `PUT /organizer/tournaments/:id` | `name?, startDate?, endDate?, country?, minimumRank?, sponsorId?` | before the start only |
 | `PUT /organizer/tournaments/:id/prizes` | `prizes[{ type, amount?, description? }]` | replaces the 1st-3rd place prizes; before the start only |
@@ -111,10 +112,17 @@ so a dispute can always still be upheld.
 **Registrations close by themselves.** When round 1 is drawn, registrations still pending are rejected. Once the start
 date arrives, pending registrations are rejected too (the API checks at start-up and every hour), and approving one
 returns 409. At that point a tournament that is not full but has two or more participants is drawn with byes for the
-best seeds; one with fewer is marked `tooFewParticipants` in `GET /organizer/tournaments` for the organizer to cancel.
+best seeds, and a full one is drawn as it is (approving the last place never draws a tournament
+before its start date); one with fewer is marked `tooFewParticipants` in `GET /organizer/tournaments` for the organizer to cancel.
 
 **Overlapping dates.** A team cannot register for a tournament whose dates overlap another unfinished tournament it,
 or its alliance, is registered in; for an alliance tournament the same holds for the alliance and its teams.
+
+**Team sizes.** A team needs at least as many players (leader and accepted members) as the game's team size to
+register or be approved; an alliance needs a different such team for each game. `GET /leader/open-tournaments` gives
+the reason `Not enough players`. When an alliance round is drawn, each game goes to a team big enough for it (games
+needing the most players choose first), and an alliance leader cannot swap a team into a game it is too small for.
+`GET /matches/:id` includes `playersNeeded`.
 
 ## Admin
 | Method and path | Body | Returns / effect |

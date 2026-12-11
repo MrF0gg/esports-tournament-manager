@@ -547,6 +547,14 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* the pairings of a round spread out next to the pairings they come from; the heading stays on top */
+.pg-round__body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   justify-content: space-around;
 }
 
@@ -586,6 +594,72 @@
   font-size: 12px;
   color: var(--text-muted);
   border-top: 1px solid var(--border-subtle);
+}
+
+/* names in the bracket link to their team or alliance page; they keep the bout's colours (green for a win) */
+.pg-bout .pg-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.pg-bout .pg-link:hover {
+  text-decoration: underline;
+}
+
+/* not drawn yet, or a bye */
+.pg-bout--tbd,
+.pg-bout--bye {
+  border-style: dashed;
+}
+
+.pg-bout__label {
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pg-bout__name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pg-bout__alliance {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.pg-bout__tbd {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.pg-bout__game {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.pg-bout__teams {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.pg-bout__vs,
+.pg-bout__when {
+  color: var(--text-muted);
+}
+
+.pg-bout__won {
+  font-weight: 700;
+  color: var(--pg-ok);
 }
 
 /* ---------- rank progress ---------- */

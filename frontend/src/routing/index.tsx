@@ -50,7 +50,8 @@ const ACCOUNT_PAGE_TITLES: Record<string, string> = {
 
 function getRoleFromUrl(search: string): UserRole | null {
   if (!import.meta.env.DEV) return null;
-  const param = new URLSearchParams(search).get("role");
+  // "devRole", not "role": pages use ?role= as a table filter (Moderation's role filter)
+  const param = new URLSearchParams(search).get("devRole");
   if (!param) return null;
   return (
     ALL_ROLES.find((r) => r.toLowerCase() === param.trim().toLowerCase()) ??

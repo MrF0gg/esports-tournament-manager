@@ -6,7 +6,7 @@
 --   Rosters: sp_leave_team, sp_remove_member, sp_transfer_leadership,
 --            sp_request_join_alliance, sp_decide_alliance_request, sp_remove_from_alliance,
 --            sp_transfer_alliance_lead
---   Matches: sp_set_lineup, sp_calculate_standings,
+--   Matches: sp_set_lineup, sp_auto_lineup, sp_calculate_standings,
 --            sp_choose_alliance_team,
 --            sp_build_round, sp_start_if_full, sp_advance_bracket, sp_close_registrations,
 --            sp_complete_round, sp_start_tournament, sp_correct_result, sp_flip_result
@@ -131,6 +131,11 @@ BEGIN
       IF v_clash IS NOT NULL THEN
         RAISE EXCEPTION '% is already approved in %, whose dates overlap', p_participant, v_clash;
       END IF;
+      -- players may have left since the registration
+      v_clash := side_cannot_field(p_tournament, p_participant);
+      IF v_clash IS NOT NULL THEN
+        RAISE EXCEPTION '%', v_clash;
+      END IF;
     END;
   END IF;
   IF EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = p_tournament) THEN
@@ -241,11 +246,19 @@ BEGIN
     IF v_clash IS NOT NULL THEN
       RAISE EXCEPTION '% (or one of its teams) is already in %, whose dates overlap', v_alliance, v_clash;
     END IF;
+    v_clash := side_cannot_field(p_tournament, v_alliance);
+    IF v_clash IS NOT NULL THEN
+      RAISE EXCEPTION '%', v_clash;
+    END IF;
     INSERT INTO alliances_in_tournament (tournament_id, alliance_name) VALUES (p_tournament, v_alliance);
   ELSE
     v_clash := schedule_clash(p_tournament, v_team, NULL, false);
     IF v_clash IS NOT NULL THEN
       RAISE EXCEPTION '% (or its alliance) is already in %, whose dates overlap', v_team, v_clash;
+    END IF;
+    v_clash := side_cannot_field(p_tournament, v_team);
+    IF v_clash IS NOT NULL THEN
+      RAISE EXCEPTION '%', v_clash;
     END IF;
     INSERT INTO teams_in_tournament (tournament_id, team_name) VALUES (p_tournament, v_team);
   END IF;
@@ -293,6 +306,10 @@ BEGIN
     IF p_min_placement > power(2, p_stages) THEN
       RAISE EXCEPTION 'This tournament has only % places, so at most % can qualify', power(2, p_stages)::int, power(2, p_stages)::int;
     END IF;
+  END IF;
+  -- registration closes on the start date, so a tournament starting today or earlier could never fill
+  IF p_start <= current_date OR p_end < p_start THEN
+    RAISE EXCEPTION 'The tournament must start after today and end on or after its start';
   END IF;
   IF coalesce(cardinality(p_games), 0) = 0 THEN
     RAISE EXCEPTION 'At least one game is required';
@@ -873,6 +890,141 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
+-- A team's lineup for a new match, picked for it: the players it fielded in this game in its previous
+-- round of the tournament, topped up with its highest-ranked players (most points first); all of them able
+-- to play then: not banned at the match time and, in an alliance tournament, not already in another game of it.
+-- A team that already has players in the match keeps them. With fewer players available than the game
+-- needs, the lineup stays short for the leader to complete. The leader can change it with sp_set_lineup.
+CREATE OR REPLACE PROCEDURE sp_auto_lineup(p_match int, p_team varchar)
+LANGUAGE plpgsql AS $$
+DECLARE
+  m "match"%ROWTYPE;
+  v_size int;
+BEGIN
+  SELECT * INTO m FROM "match" WHERE match_id = p_match;
+  SELECT team_size INTO v_size FROM game WHERE game_name = m.game;
+  IF NOT FOUND OR EXISTS (SELECT 1 FROM players_in_match pm
+                           JOIN (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
+                                 UNION ALL SELECT username FROM leader WHERE team_name = p_team) t USING (username)
+                          WHERE pm.match_id = p_match) THEN
+    RETURN;
+  END IF;
+  INSERT INTO players_in_match (match_id, username)
+  SELECT p_match, x.username
+    FROM (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
+          UNION ALL SELECT username FROM leader WHERE team_name = p_team) x
+    JOIN player p USING (username)
+   WHERE NOT EXISTS (SELECT 1 FROM banned_users b WHERE b.username = x.username
+                       AND m.scheduled_time BETWEEN b.start_date AND b.end_date)
+     AND NOT EXISTS (SELECT 1 FROM players_in_match pm JOIN "match" o USING (match_id)
+                      WHERE pm.username = x.username AND o.tournament_id = m.tournament_id AND o.game <> m.game
+                        AND EXISTS (SELECT 1 FROM alliance_tournament a WHERE a.tournament_id = m.tournament_id))
+   -- the players the team fielded in this game last time come first (its leader's pick, if they changed
+   -- it), then the best of the rest
+   ORDER BY EXISTS (SELECT 1 FROM players_in_match lp WHERE lp.username = x.username AND lp.match_id = (
+              SELECT o.match_id FROM "match" o JOIN teams_in_match tm ON tm.match_id = o.match_id
+               WHERE o.tournament_id = m.tournament_id AND o.game = m.game AND o.round < m.round
+                 AND p_team IN (tm.team1, tm.team2)
+               ORDER BY o.round DESC, o.scheduled_time DESC LIMIT 1)) DESC,
+            p.points DESC, x.username
+   LIMIT v_size;
+END $$;
+--> statement-breakpoint
+
+-- Players a team can field: its leader and accepted members.
+CREATE OR REPLACE FUNCTION team_player_count(p_team varchar) RETURNS int LANGUAGE sql STABLE AS $$
+  SELECT ((SELECT count(*) FROM leader WHERE team_name = p_team)
+        + (SELECT count(*) FROM member WHERE team_name = p_team AND status = 'accepted'))::int
+$$;
+--> statement-breakpoint
+
+DROP FUNCTION IF EXISTS alliance_team_for_game(int, varchar, varchar, int, int);
+--> statement-breakpoint
+-- The team an alliance sends to one game of a new round. Only a team with at least as many players as the
+-- game needs, and not in p_exclude (teams already given another game of this pairing), can go:
+--   * from round 2 on, the team it sent to that game in its latest earlier round (its leader's pick, if
+--     they changed it), as long as it is still in the alliance and free in this round;
+--   * otherwise its best team (most points) that has not played another game of this tournament.
+CREATE OR REPLACE FUNCTION alliance_team_for_game(p_tournament int, p_alliance varchar, p_game varchar, p_round int, p_exclude varchar[])
+RETURNS varchar LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_team varchar;
+  v_size int := (SELECT team_size FROM game WHERE game_name = p_game);
+BEGIN
+  IF p_round > 1 THEN
+    SELECT te.team_name INTO v_team
+      FROM "match" o JOIN teams_in_match x USING (match_id)
+      JOIN team te ON te.team_name IN (x.team1, x.team2)
+     WHERE o.tournament_id = p_tournament AND o.round < p_round AND o.game = p_game
+       AND te.alliance_name = p_alliance AND te.alliance_status = 'accepted'
+       AND team_player_count(te.team_name) >= v_size AND te.team_name <> ALL (coalesce(p_exclude, '{}'))
+       AND NOT EXISTS (SELECT 1 FROM "match" c JOIN teams_in_match y USING (match_id)
+                        WHERE c.tournament_id = p_tournament AND c.round = p_round AND te.team_name IN (y.team1, y.team2))
+     ORDER BY o.round DESC, o.match_id DESC LIMIT 1;
+    IF v_team IS NOT NULL THEN RETURN v_team; END IF;
+  END IF;
+  SELECT te.team_name INTO v_team FROM team te
+   WHERE te.alliance_name = p_alliance AND te.alliance_status = 'accepted'
+     AND team_player_count(te.team_name) >= v_size AND te.team_name <> ALL (coalesce(p_exclude, '{}'))
+     AND NOT EXISTS (SELECT 1 FROM "match" o JOIN teams_in_match x USING (match_id)
+                      WHERE o.tournament_id = p_tournament AND te.team_name IN (x.team1, x.team2)
+                        AND (o.round = p_round OR o.game <> p_game))
+   ORDER BY te.points DESC, te.team_name LIMIT 1;
+  RETURN v_team;
+END $$;
+--> statement-breakpoint
+
+-- The teams an alliance sends to the games of one pairing, in the order of p_games (NULL where it has no
+-- team that can play). The games needing the most players choose first, so a big team is not used up on a
+-- small game while a bigger one still needs it.
+CREATE OR REPLACE FUNCTION alliance_teams_for_games(p_tournament int, p_alliance varchar, p_games text[], p_round int)
+RETURNS text[] LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_result text[] := array_fill(NULL::text, ARRAY[cardinality(p_games)]);
+  v_g int;
+BEGIN
+  FOR v_g IN SELECT u.n FROM unnest(p_games) WITH ORDINALITY u(game, n) JOIN game gm ON gm.game_name = u.game
+              ORDER BY gm.team_size DESC, u.n LOOP
+    v_result[v_g] := alliance_team_for_game(p_tournament, p_alliance, p_games[v_g], p_round,
+                                            array_remove(v_result, NULL)::varchar[]);
+  END LOOP;
+  RETURN v_result;
+END $$;
+--> statement-breakpoint
+
+-- Why a team (team tournament) or alliance (alliance tournament) could not play every game of a
+-- tournament, or NULL if it can: a team needs as many players as the game; an alliance needs a different
+-- team with enough players for each game.
+CREATE OR REPLACE FUNCTION side_cannot_field(p_tournament int, p_side varchar) RETURNS text
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_games text[];
+  v_teams text[];
+  v_g int;
+  v_size int;
+  v_game text;
+BEGIN
+  IF EXISTS (SELECT 1 FROM alliance_tournament WHERE tournament_id = p_tournament) THEN
+    SELECT array_agg(game_name::text ORDER BY game_name) INTO v_games FROM games_in_alliance_tournament WHERE tournament_id = p_tournament;
+    v_teams := alliance_teams_for_games(p_tournament, p_side, v_games, 1);
+    FOR v_g IN 1 .. cardinality(v_games) LOOP
+      IF v_teams[v_g] IS NULL THEN
+        SELECT team_size INTO v_size FROM game WHERE game_name = v_games[v_g];
+        RETURN format('%s has no team left with the %s players %s needs (each game is played by a different team)',
+                      p_side, v_size, v_games[v_g]);
+      END IF;
+    END LOOP;
+  ELSE
+    SELECT g.game_name, g.team_size INTO v_game, v_size
+      FROM team_tournament tt JOIN game g ON g.game_name = tt.game_name WHERE tt.tournament_id = p_tournament;
+    IF team_player_count(p_side) < v_size THEN
+      RETURN format('%s has %s players; %s needs %s', p_side, team_player_count(p_side), v_game, v_size);
+    END IF;
+  END IF;
+  RETURN NULL;
+END $$;
+--> statement-breakpoint
+
 -- ---------- brackets ----------
 
 -- Standard seeding order for a bracket of p_size slots: size 8 gives 1,8,4,5,2,7,3,6
@@ -894,7 +1046,7 @@ END $$;
 --> statement-breakpoint
 
 -- Draws the next round by seeding (points). Called by the procedures below, never by a user:
--- when the last place is filled, and when the last result of a round is recorded.
+-- on the start date (or "start now"), and when the last result of a round is recorded.
 CREATE OR REPLACE PROCEDURE sp_build_round(p_tournament int)
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -913,8 +1065,11 @@ DECLARE
   v_byes text[];
   v_slots text[] := '{}';
   v_time timestamp;
+  v_late boolean;
+  v_label text;
   v_day date; v_try int;
   v_a text; v_b text; v_ta text; v_tb text; v_venue int; v_ref int; v_match int;
+  v_teams_a text[]; v_teams_b text[];
   i int; g int; m int := 0; b int := 0;
 BEGIN
   SELECT * INTO t FROM tournament WHERE tournament_id = p_tournament FOR UPDATE;
@@ -1007,18 +1162,38 @@ BEGIN
              ELSE round((v_round - 1)::numeric * (t.end_date - t.start_date) / (v_stages - 1))::int END;
   v_time := greatest(v_day + time '12:00',
              (SELECT max(scheduled_time) + interval '1 hour' FROM "match" WHERE tournament_id = p_tournament));
+  -- drawn late (the previous round's results came in after this round's day, or round 1 is drawn after
+  -- its start): a match born in the past could never get lineups, so neither could its result. Such a
+  -- round is played from 12:00 UTC the next day instead. The tournament ends later if a round runs past
+  -- its end date (late, or a last semi-final in the evening of the end date pushing the final past midnight).
+  v_late := v_time <= localtimestamp;
+  IF v_late THEN
+    v_time := current_date + 1 + time '12:00';
+  END IF;
   i := 1;
   WHILE i < cardinality(v_pairs) LOOP
     v_a := v_pairs[i];
     v_b := v_pairs[i + 1];
+    -- the last three rounds are named by stage instead of number; semi- and quarter-finals are numbered
+    -- within their round (the third-place match, listed first, is not counted)
+    v_label := CASE WHEN i = 1 AND cardinality(v_third) > 0 THEN 'Third place'
+                    WHEN v_round = v_stages THEN 'Final'
+                    WHEN v_round = v_stages - 1 THEN 'Semi-final ' || ((i + 1) / 2)
+                    WHEN v_round = v_stages - 2 THEN 'Quarter-final ' || ((i + 1) / 2)
+                    ELSE 'Round ' || v_round END;
+    IF v_alliance THEN
+      -- each alliance sends the team it sent to a game last time (its leader may have chosen it), otherwise
+      -- its best free team; only teams with enough players for the game
+      v_teams_a := alliance_teams_for_games(p_tournament, v_a, v_games, v_round);
+      v_teams_b := alliance_teams_for_games(p_tournament, v_b, v_games, v_round);
+    END IF;
     FOR g IN 1 .. cardinality(v_games) LOOP
       IF v_alliance THEN
-        SELECT team_name INTO v_ta FROM team WHERE alliance_name = v_a AND alliance_status = 'accepted'
-         ORDER BY points DESC, team_name OFFSET g - 1 LIMIT 1;
-        SELECT team_name INTO v_tb FROM team WHERE alliance_name = v_b AND alliance_status = 'accepted'
-         ORDER BY points DESC, team_name OFFSET g - 1 LIMIT 1;
+        v_ta := v_teams_a[g];
+        v_tb := v_teams_b[g];
         IF v_ta IS NULL OR v_tb IS NULL THEN
-          RAISE EXCEPTION 'Each alliance needs at least % teams', cardinality(v_games);
+          RAISE EXCEPTION '% has no team left with the % players % needs (each game is played by a different team)',
+            CASE WHEN v_ta IS NULL THEN v_a ELSE v_b END, (SELECT team_size FROM game WHERE game_name = v_games[g]), v_games[g];
         END IF;
       ELSE
         v_ta := v_a;
@@ -1044,15 +1219,21 @@ BEGIN
         v_time := v_time + interval '1 hour';
       END LOOP;
       IF v_venue IS NULL OR v_ref IS NULL THEN
-        RAISE EXCEPTION 'No free venue or % referee on %', v_games[g], v_day;
+        RAISE EXCEPTION 'No free venue or % referee on %', v_games[g], v_time::date;
+      END IF;
+      IF v_time::date > t.end_date THEN
+        UPDATE tournament SET end_date = v_time::date WHERE tournament_id = p_tournament;
+        t.end_date := v_time::date;
       END IF;
 
       INSERT INTO "match" (match_name, scheduled_time, round, tournament_id, venue_id, referee_id, game)
-      VALUES (left(t.tournament_name, 90) || ' - Round ' || v_round ||
-                CASE WHEN i = 1 AND cardinality(v_third) > 0 THEN ' third place' ELSE '' END || ' - ' || left(v_games[g], 40),
+      VALUES (left(t.tournament_name, 90) || ' - ' || v_label || ' - ' || left(v_games[g], 40),
               v_time, v_round, p_tournament, v_venue, v_ref, v_games[g])
       RETURNING match_id INTO v_match;
       INSERT INTO teams_in_match (match_id, team1, team2) VALUES (v_match, v_ta, v_tb);
+      -- each team starts with its best available players; its leader can change them
+      CALL sp_auto_lineup(v_match, v_ta);
+      CALL sp_auto_lineup(v_match, v_tb);
       v_time := v_time + interval '1 hour';
     END LOOP;
     i := i + 2;
@@ -1060,7 +1241,9 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- A tournament holds 2 ^ number_of_stages participants; once they are all approved, draw round 1.
+-- A tournament holds 2 ^ number_of_stages participants; once they are all approved, draw round 1 if its
+-- start date has come. A full tournament that starts later waits: the hourly job draws it on its start date,
+-- or its organizer draws it earlier with "start now" (sp_start_tournament).
 CREATE OR REPLACE PROCEDURE sp_start_if_full(p_tournament int)
 LANGUAGE plpgsql AS $$
 DECLARE v_places int; v_approved int;
@@ -1075,6 +1258,7 @@ BEGIN
   -- draw round 1 once; registrations still waiting can no longer get a place. A tournament fed by
   -- qualifiers also starts once every qualifier has handed out its places, even if some stay empty.
   IF NOT EXISTS (SELECT 1 FROM "match" WHERE tournament_id = p_tournament)
+     AND EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND start_date <= current_date)
      AND (v_approved = v_places
           OR (v_approved >= 2
               AND EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND has_prerequisites)
@@ -1095,7 +1279,7 @@ DROP PROCEDURE IF EXISTS sp_close_registrations(int);
 -- Run by the API at start-up and every hour, for tournaments whose start date has arrived:
 --   * registrations still waiting are rejected (p_rejected)
 --   * a tournament that is not full but has two or more participants is drawn now; the best seeds get
---     byes into round 2 (p_drawn)
+--     byes into round 2 (p_drawn). One fed by qualifiers waits until they have all distributed their prizes.
 --   * one with fewer than two participants is left for its organizer to cancel (see /organizer/tournaments)
 CREATE OR REPLACE PROCEDURE sp_close_registrations(INOUT p_rejected int DEFAULT NULL, INOUT p_drawn int DEFAULT NULL)
 LANGUAGE plpgsql AS $$
@@ -1113,6 +1297,11 @@ BEGIN
   FOR v_t IN SELECT t.tournament_id FROM tournament t
               WHERE t.start_date <= current_date
                 AND NOT EXISTS (SELECT 1 FROM "match" m WHERE m.tournament_id = t.tournament_id)
+                -- fed by qualifiers: wait until they have all handed out their places (as "start now" does);
+                -- the last one to distribute its prizes draws it
+                AND NOT EXISTS (SELECT 1 FROM tournament_prerequisites r
+                                  JOIN prizes_in_tournament pt ON pt.tournament_id = r.sub_tournament
+                                 WHERE r.main_tournament = t.tournament_id AND pt.status <> 'distributed')
                 AND (SELECT count(*) FROM teams_in_tournament x WHERE x.tournament_id = t.tournament_id AND x.status = 'approved')
                   + (SELECT count(*) FROM alliances_in_tournament x WHERE x.tournament_id = t.tournament_id AND x.status = 'approved') >= 2
               ORDER BY t.start_date, t.tournament_id LOOP
@@ -1232,8 +1421,16 @@ BEGIN
     RETURN;
   END IF;
 
+  IF team_player_count(p_team) < (SELECT team_size FROM game WHERE game_name = m.game) THEN
+    RAISE EXCEPTION '% has % players; % needs %', p_team, team_player_count(p_team), m.game,
+      (SELECT team_size FROM game WHERE game_name = m.game);
+  END IF;
   SELECT o.match_id INTO v_other FROM "match" o JOIN teams_in_match x USING (match_id)
    WHERE o.tournament_id = m.tournament_id AND o.round = m.round AND p_team IN (x.team1, x.team2);
+  IF v_other IS NOT NULL AND team_player_count(v_old) <
+       (SELECT g.team_size FROM "match" o JOIN game g ON g.game_name = o.game WHERE o.match_id = v_other) THEN
+    RAISE EXCEPTION '% would take over the game of %, but has too few players for it', v_old, p_team;
+  END IF;
   IF v_other IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM "match" o JOIN teams_in_match x USING (match_id)
                 WHERE o.match_id = v_other AND (x.winner IS NOT NULL OR o.scheduled_time <= localtimestamp OR o.completed)) THEN
@@ -1246,11 +1443,15 @@ BEGIN
   UPDATE teams_in_match SET team1 = CASE WHEN team1 = v_old THEN p_team ELSE team1 END,
                             team2 = CASE WHEN team2 = v_old THEN p_team ELSE team2 END
    WHERE match_id = p_match;
-  -- lineups of teams that moved no longer apply
+  -- lineups of teams that moved no longer apply: the teams now playing start with their best players again
   DELETE FROM players_in_match pm
    WHERE pm.match_id IN (p_match, v_other)
      AND pm.username IN (SELECT username FROM member WHERE team_name IN (v_old, p_team)
                          UNION ALL SELECT username FROM leader WHERE team_name IN (v_old, p_team));
+  CALL sp_auto_lineup(p_match, p_team);
+  IF v_other IS NOT NULL THEN
+    CALL sp_auto_lineup(v_other, v_old);
+  END IF;
 END $$;
 --> statement-breakpoint
 

@@ -3,6 +3,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router";
 import type { AuthUser } from "../components/RoleGuard";
 import { api } from "./apiClient";
+import Modal from "../components/ui/Modal";
+import ConfirmAction from "../components/ui/ConfirmAction";
 import "../styles/pages.css";
 
 export const enc = encodeURIComponent;
@@ -21,6 +23,20 @@ export const prizeText = (p: any) =>
     ? "-"
     : `${p.type === "Cash" ? fmtMoney(p.amount) : p.description ?? p.type}${p.status === "distributed" ? " (distributed)" : ""}`;
 export const todayIso = () => new Date().toISOString().slice(0, 10);
+/** A date in the local style. A calendar date ("2026-03-10") is shown as that same day everywhere: read as
+ *  a moment, it is midnight UTC, which west of UTC falls on the day before. Timestamps are shown in local time. */
+export const fmtDate = (v?: string | null) =>
+  !v ? "-" : /^\d{4}-\d{2}-\d{2}$/.test(v)
+    ? new Date(`${v}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: "UTC" })
+    : new Date(v).toLocaleDateString();
+/** The first day a new tournament may start: tomorrow (UTC), as registration closes on the start date. */
+/** what a cash amount field keeps of the typed text: digits and one decimal point with at most two decimals
+ *  (a number input would also take "e", "+" and "-", as in 1e5) */
+export const cashValue = (v: string) => {
+  const [whole, ...rest] = v.replace(/[^0-9.]/g, "").split(".");
+  return rest.length ? `${whole}.${rest.join("").slice(0, 2)}` : whole;
+};
+export const firstStartDay = () => new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 
 /* ---------- current user ---------- */
 export const useUser = () => useOutletContext<AuthUser | null>();
@@ -274,10 +290,23 @@ export function Btn({ children, onClick, kind = "ghost", disabled, type = "butto
   );
 }
 
-/** Asks before something that cannot be undone. */
-export const confirmThen = (question: string, f: () => void) => () => {
-  if (window.confirm(question)) f();
-};
+/** A button that asks first, in the app's own dialog (the same one as the table menus), before an action
+ *  that cannot easily be undone. The page's notice shows how it went. */
+export function ConfirmBtn({ title, question, confirmLabel = "Confirm", kind = "ghost", danger, disabled, onConfirm, children }: {
+  title: string; question: ReactNode; confirmLabel?: string; kind?: "primary" | "ghost" | "danger"; danger?: boolean;
+  disabled?: boolean; onConfirm: () => Promise<unknown>; children: ReactNode;
+}) {
+  return (
+    <Modal>
+      <Modal.Open opens="confirm"><Btn kind={kind} disabled={disabled}>{children}</Btn></Modal.Open>
+      <Modal.Window name="confirm">
+        <ConfirmAction title={title} confirmLabel={confirmLabel} danger={danger ?? kind === "danger"} onConfirm={onConfirm}>
+          {question}
+        </ConfirmAction>
+      </Modal.Window>
+    </Modal>
+  );
+}
 
 /* ---------- tables ---------- */
 export interface Column<T = any> {

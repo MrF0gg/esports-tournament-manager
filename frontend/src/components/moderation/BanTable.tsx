@@ -29,7 +29,7 @@ function BanTable() {
           </Modal.Open>
         </div>
         <Modal.Window name="ban">
-          <FormModal title="Ban or suspend a player" intro="A banned player cannot log in and is removed from upcoming match lineups."
+          <FormModal title="Ban or suspend a player" intro="A banned player cannot log in and is taken out of the lineups of matches during the ban."
             fields={fields} initial={fields.reduce((o, f) => ({ ...o, [f.name]: f.initial }), {})} submitLabel="Ban player"
             onSubmit={async (values) => { await api.post("/admin/ban", toBanBody(values)); reload(); }} />
         </Modal.Window>

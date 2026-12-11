@@ -50,7 +50,7 @@ function UserRow({ user, onChange }: { user: any; onChange: () => void }) {
           </Modal.Window>
 
           <Modal.Window name="ban">
-            <FormModal title={`Ban ${username}`} intro="A banned player cannot log in and is removed from upcoming match lineups."
+            <FormModal title={`Ban ${username}`} intro="A banned player cannot log in and is taken out of the lineups of matches during the ban."
               fields={banFields(false)} initial={banFields(false).reduce((o, f) => ({ ...o, [f.name]: (f as any).initial }), {})}
               submitLabel="Ban player"
               onSubmit={async (values) => { await api.post("/admin/ban", toBanBody({ ...values, username })); onChange(); }} />

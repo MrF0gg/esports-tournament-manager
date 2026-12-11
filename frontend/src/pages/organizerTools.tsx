@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api } from "../lib/apiClient";
 import {
-  Btn, confirmThen, Field, FormRow, Input, Notice, Panel, prizeText, Select, Show, Table, useAction, useData,
+  Btn, cashValue, ConfirmBtn, Field, firstStartDay, FormRow, Input, Notice, Panel, prizeText, Select, Show, Table, useAction, useData,
   type Option,
 } from "../lib/pageKit";
 import RegistrationReviewTable from "../components/tournaments/RegistrationReviewTable";
@@ -10,6 +10,10 @@ import OrganizerMatchTable from "../components/tournaments/OrganizerMatchTable";
 
 const named = (rows: any[]): Option[] => rows.map((r) => ({ value: r.id, label: r.name }));
 const placeName = ["1st", "2nd", "3rd"];
+/** whole days from one yyyy-mm-dd date to another; 0 when either is not a full date */
+const daysBetween = (from: string, to: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to)
+    ? Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) : 0;
 const addDays = (day: string, days: number) => {
   const d = new Date(`${day}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -125,7 +129,7 @@ function TournamentForm({ sponsors, ranks, games, countries, mine, onCreated }: 
               <Select placeholder="Choose" value={String(v.stages)} onChange={(s) => set({ stages: Number(s) || 1 })}
                 options={[1, 2, 3, 4, 5, 6].map((s) => ({ value: s, label: `${2 ** s} teams (${s} round${s > 1 ? "s" : ""})` }))} />
             </Field>
-            <Field label="Starts"><Input type="date" required value={v.startDate} onChange={(e) => set({ startDate: e.target.value })} /></Field>
+            <Field label="Starts"><Input type="date" required min={firstStartDay()} value={v.startDate} onChange={(e) => set({ startDate: e.target.value })} /></Field>
             <Field label="Ends (one day per round)"><Input type="date" required value={v.endDate} onChange={(e) => set({ endDate: e.target.value })} /></Field>
             <Field label="Country (all matches)">
               <Select placeholder="Choose" required value={v.country} onChange={(country) => set({ country })}
@@ -171,10 +175,11 @@ function TournamentForm({ sponsors, ranks, games, countries, mine, onCreated }: 
               <Field key={i} label={`${placeName[i]} place`}>
                 {i < qualify ? <span className="pg-muted">A place in {main.tournamentName}</span> : (
                   <div style={{ display: "flex", gap: 6 }}>
-                    <Select placeholder="None" value={p.type} onChange={(type) => setPrize(i, { type })}
+                    <Select placeholder="None" value={p.type} onChange={(type) => setPrize(i, { type, ...(type === "Cash" ? { value: cashValue(p.value) } : {}) })}
                       options={[{ value: "Cash", label: "Cash" }, { value: "Physical", label: "Physical" }]} />
                     {p.type && <Input placeholder={p.type === "Cash" ? "Amount" : "Description"} value={p.value}
-                      type={p.type === "Cash" ? "number" : "text"} min={0} onChange={(e) => setPrize(i, { value: e.target.value })} />}
+                      inputMode={p.type === "Cash" ? "decimal" : "text"}
+                      onChange={(e) => setPrize(i, { value: p.type === "Cash" ? cashValue(e.target.value) : e.target.value })} />}
                   </div>
                 )}
               </Field>
@@ -220,9 +225,10 @@ function PrizeEditor({ t, onSaved }: { t: any; onSaved: () => void }) {
         {prizes.map((p, i) => (
           <Field key={i} label={`${placeName[i]} place`}>
             <div style={{ display: "flex", gap: 6 }}>
-              <Select placeholder="None" value={p.type} onChange={(type) => change(i, { type })} options={types.map((x) => ({ value: x, label: x }))} />
+              <Select placeholder="None" value={p.type} onChange={(type) => change(i, { type, ...(type === "Cash" ? { value: cashValue(p.value) } : {}) })} options={types.map((x) => ({ value: x, label: x }))} />
               {p.type && <Input placeholder={p.type === "Cash" ? "Amount" : "Description"} value={p.value}
-                onChange={(e) => change(i, { value: e.target.value })} />}
+                inputMode={p.type === "Cash" ? "decimal" : "text"}
+                onChange={(e) => change(i, { value: p.type === "Cash" ? cashValue(e.target.value) : e.target.value })} />}
             </div>
           </Field>
         ))}
@@ -241,6 +247,11 @@ export function ManageTournament({ t, onChange }: { t: any; onChange: () => void
     name: t.tournamentName ?? "", startDate: String(t.startDate ?? "").slice(0, 10), endDate: String(t.endDate ?? "").slice(0, 10), country: t.country ?? "",
     minimumRank: String(t.minimumRank ?? ""), sponsorId: String(t.sponsorId ?? ""),
   });
+  // moving the start date moves the end date by the same number of days, so the tournament keeps its length
+  const moveStart = (startDate: string) => {
+    const shift = daysBetween(edit.startDate, startDate);
+    setEdit({ ...edit, startDate, endDate: shift && edit.endDate ? addDays(edit.endDate, shift) : edit.endDate });
+  };
   const post = (path: string, done: string) => act.run(() => api.post(path, { tournamentId: t.id }), done, onChange);
   const saveEdit = () => {
     const body: Record<string, unknown> = {};
@@ -254,6 +265,8 @@ export function ManageTournament({ t, onChange }: { t: any; onChange: () => void
     act.run(() => api.put(`/organizer/tournaments/${t.id}`, body), "Tournament updated.", onChange);
   };
   const upcoming = t.status === "upcoming";
+  // a drawn tournament is "ongoing", but its details can still change until its start date (dates only before the draw)
+  const beforeStart = String(t.startDate ?? "").slice(0, 10) > new Date().toISOString().slice(0, 10);
 
   return (
     <Panel title="Organizer controls" desc="Only you, as this tournament's organizer, see this panel.">
@@ -261,28 +274,35 @@ export function ManageTournament({ t, onChange }: { t: any; onChange: () => void
       <div className="pg-fieldset">
         <h4>Run the tournament</h4>
         <div className="pg-btn-row">
-          {upcoming && <Btn kind="primary" disabled={act.busy} onClick={confirmThen(
-            "Start now? The bracket is drawn with the participants approved so far (at least 2).",
-            () => post("/organizer/start-tournament", "Tournament started and bracket drawn."))}>Start now</Btn>}
+          {upcoming && (
+            <ConfirmBtn kind="primary" disabled={act.busy} title={`Start ${t.tournamentName} now?`} confirmLabel="Start now"
+              question="The bracket is drawn now with the participants approved so far (at least 2). Registrations still waiting are rejected."
+              onConfirm={() => post("/organizer/start-tournament", "Tournament started and bracket drawn.")}>Start now</ConfirmBtn>
+          )}
           <Btn disabled={act.busy} onClick={() => post("/organizer/complete-round", "Current round marked as played. Record the results below.")}>Complete current round</Btn>
           <Btn disabled={act.busy} onClick={() => post("/organizer/standings", "Standings calculated and published.")}>Publish standings</Btn>
-          <Btn disabled={act.busy} onClick={confirmThen("Distribute the prizes to the top three? This cannot be undone.",
-            () => post("/organizer/distribute-prizes", "Prizes distributed."))}>Distribute prizes</Btn>
-          <Btn kind="danger" disabled={act.busy} onClick={confirmThen(`Cancel ${t.tournamentName}? It is deleted for everyone.`,
-            () => act.run(() => api.del(`/organizer/tournaments/${t.id}`), "Tournament cancelled.", () => window.history.back()))}>Cancel tournament</Btn>
+          <ConfirmBtn disabled={act.busy} title="Distribute the prizes?" confirmLabel="Distribute prizes"
+            question="The prizes go to the top three places and the standings become final. This cannot be undone."
+            onConfirm={() => post("/organizer/distribute-prizes", "Prizes distributed.")}>Distribute prizes</ConfirmBtn>
+          <ConfirmBtn kind="danger" disabled={act.busy} title={`Cancel ${t.tournamentName}?`} confirmLabel="Cancel tournament"
+            question="The tournament is deleted for everyone, with its registrations and matches. This cannot be undone, and is only possible before any result is recorded."
+            onConfirm={() => act.run(() => api.del(`/organizer/tournaments/${t.id}`), "Tournament cancelled.", () => window.history.back())}>
+            Cancel tournament
+          </ConfirmBtn>
         </div>
         <span className="pg-muted">
-          The bracket is drawn by seeding as soon as every place is approved. "Start now" draws it early with the
-          approved participants, and the best seeds skip round 1. Next rounds are drawn when a round's results are in.
+          The bracket is drawn by seeding on the start date, even when every place is already approved. "Start now"
+          draws it earlier with the approved participants; when places are empty the best seeds skip round 1 (byes).
+          Next rounds are drawn when a round's results are in.
         </span>
       </div>
 
-      {upcoming && (
+      {beforeStart && (
         <div className="pg-fieldset">
           <h4>Edit details (before the start)</h4>
           <FormRow onSubmit={saveEdit}>
             <Field label="Name" wide><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
-            <Field label="Starts"><Input type="date" value={edit.startDate} onChange={(e) => setEdit({ ...edit, startDate: e.target.value })} /></Field>
+            <Field label="Starts"><Input type="date" min={firstStartDay()} value={edit.startDate} onChange={(e) => moveStart(e.target.value)} /></Field>
             <Field label="Ends"><Input type="date" value={edit.endDate} onChange={(e) => setEdit({ ...edit, endDate: e.target.value })} /></Field>
             <Field label="Country"><Input value={edit.country} onChange={(e) => setEdit({ ...edit, country: e.target.value })} /></Field>
             <Field label="Minimum rank">

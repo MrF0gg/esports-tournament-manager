@@ -71,7 +71,7 @@ export const api = {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params))
       if (v !== undefined && v !== "") qs.set(k, String(v));
-    const { data, res } = await send("GET", `${p}?${qs}`);
+    const { data, res } = await send("GET", `${p}${p.includes("?") ? "&" : "?"}${qs}`);
     return {
       rows: data as T[],
       total: Number(res.headers.get("x-total-count") ?? data.length),
@@ -86,6 +86,13 @@ export async function loadUiRole(): Promise<UserRole> {
   if (me.role === "organizer") return "Organizer";
   if (me.isTeamLeader || me.isAllianceLeader) return "Leader";
   return me.team?.status === "accepted" ? "Member" : "Player";
+}
+
+/** call after the username changed: the server sends a new token, as the old one names the old username */
+export function renameStoredUser(token: string, username: string) {
+  const user = JSON.parse(store().getItem("user") ?? "{}");
+  saveSession(token, { ...user, username });
+  window.dispatchEvent(new Event("auth-user-changed"));
 }
 
 /** call after creating/joining/leaving a team or transferring leadership */

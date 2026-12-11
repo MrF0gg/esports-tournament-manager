@@ -1,11 +1,11 @@
 // The logged-in user's own account
 import { Router } from "express";
 import { pool } from "database";
-import { accountEmail } from "../lib/accounts.js";
+import { accountEmail, passwordStamp } from "../lib/accounts.js";
 import { transaction } from "../lib/db.js";
 import { ApiError, handle } from "../lib/errors.js";
-import { optional, parse, str } from "../lib/validate.js";
-import { currentUser, requireAuth, type AuthUser } from "../middleware/auth.js";
+import { optional, parse, str, username } from "../lib/validate.js";
+import { currentUser, requireAuth, signToken, type AuthUser } from "../middleware/auth.js";
 
 export const profileRouter = Router();
 
@@ -49,27 +49,44 @@ async function profile({ username, role }: AuthUser) {
 
 profileRouter.get("/me", requireAuth(), handle((req) => profile(currentUser(req))));
 
-// only the fields that are sent change; the password has its own route
+// only the fields that are sent change; the password has its own route.
+// A new username reaches every table through ON UPDATE CASCADE; tokens carry the username,
+// so the response then also has a new token (older sessions of this account end).
 const update = handle(async (req) => {
   const user = currentUser(req);
-  const b = parse({ email: optional(accountEmail), organizationName: optional(str(100)) }, req.body);
+  const b = parse({
+    username: optional(username), email: optional(accountEmail), organizationName: optional(str(100)),
+  }, req.body);
   if (b.organizationName && user.role !== "organizer") {
     throw new ApiError(400, "Only organizers have an organization name");
   }
-  if (!b.email && !b.organizationName) throw new ApiError(400, "Nothing to change");
+  const rename = b.username !== undefined && b.username !== user.username;
+  if (!rename && !b.email && !b.organizationName) throw new ApiError(400, "Nothing to change");
 
+  let name = user.username;
+  let token: string | undefined;
   try {
     await transaction(async (db) => {
-      if (b.email) await db.query("UPDATE users SET email = $2 WHERE username = $1", [user.username, b.email]);
+      if (rename) {
+        // another account with the same name in any letter case is taken; changing only the case of your own is fine
+        const { rows } = await db.query("SELECT 1 FROM users WHERE lower(username) = lower($1) AND username <> $2",
+          [b.username, user.username]);
+        if (rows[0]) throw new ApiError(409, "Username already in use");
+        const updated = await db.query<{ password: string }>(
+          "UPDATE users SET username = $2 WHERE username = $1 RETURNING password", [user.username, b.username]);
+        name = b.username!;
+        token = signToken({ username: name, role: user.role }, passwordStamp(updated.rows[0].password));
+      }
+      if (b.email) await db.query("UPDATE users SET email = $2 WHERE username = $1", [name, b.email]);
       if (b.organizationName) {
-        await db.query("UPDATE organizer SET organization_name = $2 WHERE username = $1", [user.username, b.organizationName]);
+        await db.query("UPDATE organizer SET organization_name = $2 WHERE username = $1", [name, b.organizationName]);
       }
     });
   } catch (e: any) {
-    if (e.code === "23505") throw new ApiError(409, "Email already in use");
+    if (e.code === "23505") throw new ApiError(409, e.constraint === "users_email_unique" ? "Email already in use" : "Username already in use");
     throw e;
   }
-  return profile(user);
+  return { ...(await profile({ username: name, role: user.role })), ...(token ? { token } : {}) };
 });
 profileRouter.put("/me", requireAuth(), update);
 profileRouter.patch("/me", requireAuth(), update);
