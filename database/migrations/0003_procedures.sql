@@ -17,6 +17,10 @@
 --            sp_ban_user, sp_distribute_prizes
 --   Changes: sp_withdraw_registration, sp_update_tournament, sp_cancel_tournament,
 --            sp_update_match, sp_lift_ban
+--   Points : sp_apply_match_points (win streak multiplier), loss protection in sp_distribute_prizes,
+--            dispute limit in sp_file_dispute (disputes_left)
+--   Friendlies: sp_host_friendly, sp_respond_friendly, sp_cancel_friendly,
+--            sp_record_friendly_result, sp_confirm_friendly_result
 -- =====================================================================
 
 -- the older version only handled teams and named its parameter p_team
@@ -154,9 +158,22 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- Leader disputes the result of a match their team played
+-- Disputes a team can still file in a tournament: 3, minus the ones not upheld (an upheld dispute is given
+-- back). Disputes belong to the team through its leader (they follow a change of leader).
+CREATE OR REPLACE FUNCTION disputes_left(p_team varchar, p_tournament int) RETURNS int
+LANGUAGE sql STABLE AS $$
+  SELECT greatest(3 - count(*), 0)::int
+    FROM dispute d JOIN "match" m USING (match_id) JOIN leader l ON l.username = d.leader_name
+   WHERE l.team_name = p_team AND m.tournament_id = p_tournament AND d.status <> 'upheld'
+$$;
+--> statement-breakpoint
+
+-- Leader disputes the result of a match their team played (at most 3 open or rejected per tournament)
 CREATE OR REPLACE PROCEDURE sp_file_dispute(p_leader varchar, p_match int, p_description text)
 LANGUAGE plpgsql AS $$
+DECLARE
+  v_team varchar := (SELECT team_name FROM leader WHERE username = p_leader);
+  v_tournament int := (SELECT tournament_id FROM "match" WHERE match_id = p_match);
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM leader l JOIN teams_in_match tm ON l.team_name IN (tm.team1, tm.team2)
                   WHERE l.username = p_leader AND tm.match_id = p_match AND tm.winner IS NOT NULL) THEN
@@ -175,6 +192,9 @@ BEGIN
   END IF;
   IF coalesce(btrim(p_description), '') = '' THEN
     RAISE EXCEPTION 'A description is required';
+  END IF;
+  IF disputes_left(v_team, v_tournament) = 0 THEN
+    RAISE EXCEPTION '% has used its 3 disputes in % (an upheld dispute is given back)', v_team, tournament_label(v_tournament);
   END IF;
   INSERT INTO dispute (leader_name, match_id, description) VALUES (p_leader, p_match, p_description);
 END $$;
@@ -471,7 +491,86 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- Organizer records a result: winner, then lineup points (+25 win, -15 loss, never below 0)
+-- ---------- player points per match ----------
+-- Wins in a row a player had before p_match (results ordered by match time), stopping at the first loss.
+CREATE OR REPLACE FUNCTION win_streak_before(p_username varchar, p_match int) RETURNS int
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_time timestamp := (SELECT scheduled_time FROM "match" WHERE match_id = p_match);
+  v_won boolean;
+  v_streak int := 0;
+BEGIN
+  FOR v_won IN
+    SELECT pm.won FROM players_in_match pm JOIN "match" m USING (match_id)
+     WHERE pm.username = p_username AND pm.won IS NOT NULL AND pm.match_id <> p_match
+       AND (m.scheduled_time, m.match_id) < (v_time, p_match)
+     ORDER BY m.scheduled_time DESC, m.match_id DESC
+  LOOP
+    EXIT WHEN NOT v_won;
+    v_streak := v_streak + 1;
+  END LOOP;
+  RETURN v_streak;
+END $$;
+--> statement-breakpoint
+
+-- The player's current win streak (wins in a row up to their latest result).
+CREATE OR REPLACE FUNCTION player_win_streak(p_username varchar) RETURNS int
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_won boolean;
+  v_streak int := 0;
+BEGIN
+  FOR v_won IN
+    SELECT pm.won FROM players_in_match pm JOIN "match" m USING (match_id)
+     WHERE pm.username = p_username AND pm.won IS NOT NULL
+     ORDER BY m.scheduled_time DESC, m.match_id DESC
+  LOOP
+    EXIT WHEN NOT v_won;
+    v_streak := v_streak + 1;
+  END LOOP;
+  RETURN v_streak;
+END $$;
+--> statement-breakpoint
+
+-- Multiplier on the win points of the p_wins-th win in a row: x1 for the first two, x1.1 for the third,
+-- 0.1 more for each further win, at most x1.5 (from the seventh). A loss starts the count again.
+CREATE OR REPLACE FUNCTION streak_multiplier(p_wins int) RETURNS numeric
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT least(1 + 0.1 * greatest(p_wins - 2, 0), 1.5)
+$$;
+--> statement-breakpoint
+
+-- Gives the lineup of a match with a result its points: 25 for a win (times the win streak multiplier),
+-- -15 for a loss, never below 0. Stores the outcome and the points actually given on players_in_match, so
+-- a changed result can take back exactly that amount. Players no longer in either team are left out.
+CREATE OR REPLACE PROCEDURE sp_apply_match_points(p_match int)
+LANGUAGE plpgsql AS $$
+DECLARE
+  r record;
+  v_old int;
+  v_new int;
+BEGIN
+  FOR r IN
+    SELECT pm.username, (x.team_name = tm.winner) AS won
+      FROM players_in_match pm
+      JOIN teams_in_match tm USING (match_id)
+      JOIN (SELECT username, team_name FROM member WHERE status = 'accepted'
+            UNION ALL SELECT username, team_name FROM leader) x
+        ON x.username = pm.username AND x.team_name IN (tm.team1, tm.team2)
+     WHERE pm.match_id = p_match AND tm.winner IS NOT NULL
+  LOOP
+    SELECT points INTO v_old FROM player WHERE username = r.username FOR UPDATE;
+    v_new := greatest(v_old + CASE WHEN r.won
+                                   THEN round(25 * streak_multiplier(win_streak_before(r.username, p_match) + 1))::int
+                                   ELSE -15 END, 0);
+    UPDATE player SET points = v_new WHERE username = r.username;
+    UPDATE players_in_match SET won = r.won, points_change = v_new - v_old
+     WHERE match_id = p_match AND username = r.username;
+  END LOOP;
+END $$;
+--> statement-breakpoint
+
+-- Organizer records a result: winner, then lineup points (sp_apply_match_points)
 CREATE OR REPLACE PROCEDURE sp_record_match_result(p_organizer varchar, p_match int, p_winner varchar)
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -498,12 +597,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'The result is already recorded, or % does not play in %', p_winner, match_label(p_match);
   END IF;
-  UPDATE player p
-     SET points = greatest(p.points + CASE WHEN x.team_name = p_winner THEN 25 ELSE -15 END, 0)
-    FROM players_in_match pm
-    JOIN (SELECT username, team_name FROM member WHERE status = 'accepted'
-          UNION ALL SELECT username, team_name FROM leader) x USING (username)
-   WHERE pm.match_id = p_match AND p.username = pm.username;
+  CALL sp_apply_match_points(p_match);
   DECLARE v_next int;
   BEGIN
     SELECT tournament_id INTO v_next FROM "match" WHERE match_id = p_match;
@@ -561,7 +655,7 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- Swaps the winner of a played match: moves the points (+25 / -15 the other way) and redraws the rounds
+-- Swaps the winner of a played match: takes back the points it gave, gives the new ones, and redraws the rounds
 -- drawn from it. Used when a dispute is upheld or a result is corrected; never by a user directly.
 CREATE OR REPLACE PROCEDURE sp_flip_result(p_match int)
 LANGUAGE plpgsql AS $$
@@ -586,13 +680,12 @@ BEGIN
 
   UPDATE teams_in_match SET winner = CASE WHEN winner = team1 THEN team2 ELSE team1 END
    WHERE match_id = p_match RETURNING winner INTO v_new_winner;
-  -- undo the old +25 / -15 and apply the new one: a swing of 40 each way
-  UPDATE player p
-     SET points = greatest(p.points + CASE WHEN x.team_name = v_new_winner THEN 40 ELSE -40 END, 0)
+  -- take back exactly what the old result gave, then give the points of the new one
+  UPDATE player p SET points = greatest(p.points - pm.points_change, 0)
     FROM players_in_match pm
-    JOIN (SELECT username, team_name FROM member WHERE status = 'accepted'
-          UNION ALL SELECT username, team_name FROM leader) x USING (username)
-   WHERE pm.match_id = p_match AND p.username = pm.username;
+   WHERE pm.match_id = p_match AND pm.points_change IS NOT NULL AND p.username = pm.username;
+  UPDATE players_in_match SET won = NULL, points_change = NULL WHERE match_id = p_match;
+  CALL sp_apply_match_points(p_match);
   CALL sp_advance_bracket(v_tournament);
 END $$;
 --> statement-breakpoint
@@ -650,13 +743,24 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
+-- Points a placement gives a team or alliance when the prizes are distributed.
+CREATE OR REPLACE FUNCTION placement_points(p_placement int) RETURNS int
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN p_placement = 1 THEN 50 WHEN p_placement = 2 THEN 30 WHEN p_placement = 3 THEN 15
+              WHEN p_placement = 4 THEN 0 WHEN p_placement <= 8 THEN -15 WHEN p_placement <= 16 THEN -30 ELSE -50 END
+$$;
+--> statement-breakpoint
+
 -- Organizer: "Publish final standings, and distribute prizes"
 -- Touches: tournament, alliance_tournament, teams_in_tournament / alliances_in_tournament,
 -- team / alliance (points by placement), prizes_in_tournament, tournament_prerequisites.
+-- Loss protection: a top-4 finish in a tournament with 8 or more places (3+ rounds) earns one. A placement
+-- that would cost points uses one up instead (only when it really stops a loss, so not at 0 points).
 CREATE OR REPLACE PROCEDURE sp_distribute_prizes(p_organizer varchar, p_tournament int)
 LANGUAGE plpgsql AS $$
 DECLARE
   v_is_alliance boolean;
+  v_stages int := (SELECT number_of_stages FROM tournament WHERE tournament_id = p_tournament);
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer) THEN
     RAISE EXCEPTION '% does not organize %', p_organizer, tournament_label(p_tournament);
@@ -678,11 +782,17 @@ BEGIN
                 WHERE tournament_id = p_tournament AND status = 'approved' AND placement IS NULL) THEN
       RAISE EXCEPTION 'Final standings are not complete';
     END IF;
+    -- what each alliance gets is worked out from its points and protection before anything changes
+    UPDATE alliances_in_tournament x
+       SET protection_used = (placement_points(x.placement) < 0 AND a.points > 0 AND a.loss_protection > 0),
+           protection_earned = (x.placement <= 4 AND v_stages >= 3),
+           points_change = CASE WHEN placement_points(x.placement) < 0 AND a.points > 0 AND a.loss_protection > 0 THEN 0
+                                ELSE greatest(a.points + placement_points(x.placement), 0) - a.points END
+      FROM alliance a
+     WHERE x.tournament_id = p_tournament AND x.status = 'approved' AND a.alliance_name = x.alliance_name;
     UPDATE alliance a
-       SET points = greatest(a.points + CASE
-             WHEN x.placement = 1 THEN 50 WHEN x.placement = 2 THEN 30 WHEN x.placement = 3 THEN 15
-             WHEN x.placement = 4 THEN 0
-             WHEN x.placement <= 8 THEN -15 WHEN x.placement <= 16 THEN -30 ELSE -50 END, 0)
+       SET points = a.points + x.points_change,
+           loss_protection = a.loss_protection - x.protection_used::int + x.protection_earned::int
       FROM alliances_in_tournament x
      WHERE x.tournament_id = p_tournament AND x.status = 'approved' AND a.alliance_name = x.alliance_name;
   ELSE
@@ -690,11 +800,16 @@ BEGIN
                 WHERE tournament_id = p_tournament AND status = 'approved' AND placement IS NULL) THEN
       RAISE EXCEPTION 'Final standings are not complete';
     END IF;
+    UPDATE teams_in_tournament x
+       SET protection_used = (placement_points(x.placement) < 0 AND t.points > 0 AND t.loss_protection > 0),
+           protection_earned = (x.placement <= 4 AND v_stages >= 3),
+           points_change = CASE WHEN placement_points(x.placement) < 0 AND t.points > 0 AND t.loss_protection > 0 THEN 0
+                                ELSE greatest(t.points + placement_points(x.placement), 0) - t.points END
+      FROM team t
+     WHERE x.tournament_id = p_tournament AND x.status = 'approved' AND t.team_name = x.team_name;
     UPDATE team t
-       SET points = greatest(t.points + CASE
-             WHEN x.placement = 1 THEN 50 WHEN x.placement = 2 THEN 30 WHEN x.placement = 3 THEN 15
-             WHEN x.placement = 4 THEN 0
-             WHEN x.placement <= 8 THEN -15 WHEN x.placement <= 16 THEN -30 ELSE -50 END, 0)
+       SET points = t.points + x.points_change,
+           loss_protection = t.loss_protection - x.protection_used::int + x.protection_earned::int
       FROM teams_in_tournament x
      WHERE x.tournament_id = p_tournament AND x.status = 'approved' AND t.team_name = x.team_name;
   END IF;
@@ -1215,7 +1330,10 @@ BEGIN
         EXIT WHEN v_venue IS NOT NULL AND v_ref IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM "match" o JOIN teams_in_match x USING (match_id)
            WHERE (x.team1 IN (v_ta, v_tb) OR x.team2 IN (v_ta, v_tb))
-             AND o.scheduled_time > v_time - interval '1 hour' AND o.scheduled_time < v_time + interval '1 hour');
+             AND o.scheduled_time > v_time - interval '1 hour' AND o.scheduled_time < v_time + interval '1 hour')
+          AND NOT EXISTS (SELECT 1 FROM friendly_match f
+           WHERE f.status = 'accepted' AND (f.host_team IN (v_ta, v_tb) OR f.guest_team IN (v_ta, v_tb))
+             AND f.scheduled_time > v_time - interval '1 hour' AND f.scheduled_time < v_time + interval '1 hour');
         v_time := v_time + interval '1 hour';
       END LOOP;
       IF v_venue IS NULL OR v_ref IS NULL THEN
@@ -1633,4 +1751,263 @@ BEGIN
   END IF;
   UPDATE users SET banned = EXISTS (SELECT 1 FROM banned_users x WHERE x.username = p_username
     AND x.start_date <= localtimestamp AND x.end_date > localtimestamp) WHERE username = p_username;
+END $$;
+--> statement-breakpoint
+
+-- ---------- friendly matches ----------
+-- A leader of a Master-or-higher team hosts a friendly against any other team. No tournament, referee or
+-- points: the host records the winner after the match and the invited team confirms it.
+
+-- Whether a team has another match or friendly within an hour of p_time. A team's own invitations count;
+-- invitations it received count only once accepted.
+-- (plpgsql, so this file can be created before the friendly_match table exists: migration 0014)
+CREATE OR REPLACE FUNCTION team_busy_at(p_team varchar, p_time timestamp, p_except_friendly int) RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN EXISTS (SELECT 1 FROM "match" o JOIN teams_in_match x USING (match_id)
+                  WHERE p_team IN (x.team1, x.team2)
+                    AND o.scheduled_time > p_time - interval '1 hour' AND o.scheduled_time < p_time + interval '1 hour')
+      OR EXISTS (SELECT 1 FROM friendly_match f
+                  WHERE f.friendly_id IS DISTINCT FROM p_except_friendly AND p_team IN (f.host_team, f.guest_team)
+                    AND (f.status = 'accepted' OR (f.status = 'invited' AND f.host_team = p_team))
+                    AND f.scheduled_time > p_time - interval '1 hour' AND f.scheduled_time < p_time + interval '1 hour');
+END $$;
+--> statement-breakpoint
+
+-- Why a friendly cannot take place as planned, or NULL: both teams need enough players for the game and a
+-- free hour, and a venue (other than an online one) must be free.
+CREATE OR REPLACE FUNCTION friendly_problem(p_host varchar, p_guest varchar, p_game varchar, p_time timestamp,
+                                            p_venue int, p_except_friendly int) RETURNS text
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_size int := (SELECT team_size FROM game WHERE game_name = p_game);
+  v_team varchar;
+BEGIN
+  IF v_size IS NULL THEN
+    RETURN format('There is no game called %s', p_game);
+  END IF;
+  FOREACH v_team IN ARRAY ARRAY[p_host, p_guest] LOOP
+    IF team_player_count(v_team) < v_size THEN
+      RETURN format('%s has %s players; %s needs %s', v_team, team_player_count(v_team), p_game, v_size);
+    END IF;
+    IF team_busy_at(v_team, p_time, p_except_friendly) THEN
+      RETURN format('%s already plays within an hour of that time', v_team);
+    END IF;
+  END LOOP;
+  IF p_venue IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM venue WHERE venue_id = p_venue) THEN
+      RETURN 'There is no such venue';
+    END IF;
+    IF (SELECT country FROM venue WHERE venue_id = p_venue) <> 'Online' AND (
+         EXISTS (SELECT 1 FROM "match" o WHERE o.venue_id = p_venue
+                  AND o.scheduled_time > p_time - interval '1 hour' AND o.scheduled_time < p_time + interval '1 hour')
+         OR EXISTS (SELECT 1 FROM friendly_match f WHERE f.venue_id = p_venue AND f.status = 'accepted'
+                  AND f.friendly_id IS DISTINCT FROM p_except_friendly
+                  AND f.scheduled_time > p_time - interval '1 hour' AND f.scheduled_time < p_time + interval '1 hour')) THEN
+      RETURN format('%s is booked within an hour of that time', (SELECT venue_name FROM venue WHERE venue_id = p_venue));
+    END IF;
+  END IF;
+  RETURN NULL;
+END $$;
+--> statement-breakpoint
+
+-- Leader of a Master-or-higher team invites another team (any rank) to a friendly.
+CREATE OR REPLACE PROCEDURE sp_host_friendly(p_leader varchar, p_guest varchar, p_game varchar, p_time timestamp,
+                                             p_venue int, INOUT p_friendly int DEFAULT NULL)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_host varchar;
+  v_problem text;
+BEGIN
+  SELECT team_name INTO v_host FROM leader WHERE username = p_leader;
+  IF v_host IS NULL THEN
+    RAISE EXCEPTION 'Only a team leader can host a friendly';
+  END IF;
+  PERFORM 1 FROM team WHERE team_name IN (v_host, p_guest) ORDER BY team_name FOR UPDATE;
+  IF (SELECT rank FROM team WHERE team_name = v_host) < (SELECT rank_id FROM rank WHERE rank_name = 'Master') THEN
+    RAISE EXCEPTION 'Only Master or higher teams can host friendlies; % is %', v_host,
+      (SELECT r.rank_name FROM team t JOIN rank r ON r.rank_id = t.rank WHERE t.team_name = v_host);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM team WHERE team_name = p_guest) THEN
+    RAISE EXCEPTION 'There is no team called %', p_guest;
+  END IF;
+  IF p_guest = v_host THEN
+    RAISE EXCEPTION 'A team cannot play a friendly against itself';
+  END IF;
+  IF p_time <= localtimestamp THEN
+    RAISE EXCEPTION 'A friendly must be in the future';
+  END IF;
+  v_problem := friendly_problem(v_host, p_guest, p_game, p_time, p_venue, NULL);
+  IF v_problem IS NOT NULL THEN
+    RAISE EXCEPTION '%', v_problem;
+  END IF;
+  INSERT INTO friendly_match (host_team, guest_team, game, scheduled_time, venue_id)
+  VALUES (v_host, p_guest, p_game, p_time, p_venue) RETURNING friendly_id INTO p_friendly;
+END $$;
+--> statement-breakpoint
+
+-- The invited team's leader accepts or declines.
+CREATE OR REPLACE PROCEDURE sp_respond_friendly(p_leader varchar, p_friendly int, p_accept boolean)
+LANGUAGE plpgsql AS $$
+DECLARE
+  f record;  -- a friendly_match row (record: the table is created after this file, in migration 0014)
+  v_problem text;
+BEGIN
+  SELECT * INTO f FROM friendly_match WHERE friendly_id = p_friendly FOR UPDATE;
+  IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM leader WHERE username = p_leader AND team_name = f.guest_team) THEN
+    RAISE EXCEPTION 'Only the leader of the invited team can answer this invitation';
+  END IF;
+  IF f.status <> 'invited' THEN
+    RAISE EXCEPTION 'This invitation was already answered or cancelled';
+  END IF;
+  IF f.scheduled_time <= localtimestamp THEN
+    RAISE EXCEPTION 'The time of this friendly has passed';
+  END IF;
+  IF p_accept THEN
+    PERFORM 1 FROM team WHERE team_name IN (f.host_team, f.guest_team) ORDER BY team_name FOR UPDATE;
+    v_problem := friendly_problem(f.host_team, f.guest_team, f.game, f.scheduled_time, f.venue_id, f.friendly_id);
+    IF v_problem IS NOT NULL THEN
+      RAISE EXCEPTION '%', v_problem;
+    END IF;
+  END IF;
+  UPDATE friendly_match SET status = CASE WHEN p_accept THEN 'accepted' ELSE 'declined' END WHERE friendly_id = p_friendly;
+END $$;
+--> statement-breakpoint
+
+-- Either leader calls off a friendly before it starts (the host also while it is only an invitation).
+CREATE OR REPLACE PROCEDURE sp_cancel_friendly(p_leader varchar, p_friendly int)
+LANGUAGE plpgsql AS $$
+DECLARE
+  f record;  -- a friendly_match row (record: the table is created after this file, in migration 0014)
+BEGIN
+  SELECT * INTO f FROM friendly_match WHERE friendly_id = p_friendly FOR UPDATE;
+  IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM leader WHERE username = p_leader AND team_name IN (f.host_team, f.guest_team)) THEN
+    RAISE EXCEPTION 'Only the leaders of the two teams can cancel this friendly';
+  END IF;
+  IF f.status = 'invited' AND NOT EXISTS (SELECT 1 FROM leader WHERE username = p_leader AND team_name = f.host_team) THEN
+    RAISE EXCEPTION 'Decline the invitation instead';
+  END IF;
+  IF f.status NOT IN ('invited', 'accepted') OR f.scheduled_time <= localtimestamp THEN
+    RAISE EXCEPTION 'Only a friendly that has not started can be cancelled';
+  END IF;
+  UPDATE friendly_match SET status = 'cancelled' WHERE friendly_id = p_friendly;
+END $$;
+--> statement-breakpoint
+
+-- The host's leader records the winner once the friendly has started; the invited team confirms it.
+CREATE OR REPLACE PROCEDURE sp_record_friendly_result(p_leader varchar, p_friendly int, p_winner varchar)
+LANGUAGE plpgsql AS $$
+DECLARE
+  f record;  -- a friendly_match row (record: the table is created after this file, in migration 0014)
+BEGIN
+  SELECT * INTO f FROM friendly_match WHERE friendly_id = p_friendly FOR UPDATE;
+  IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM leader WHERE username = p_leader AND team_name = f.host_team) THEN
+    RAISE EXCEPTION 'Only the leader of the host team records the result';
+  END IF;
+  IF f.status <> 'accepted' THEN
+    RAISE EXCEPTION 'Only an accepted friendly has a result';
+  END IF;
+  IF f.scheduled_time > localtimestamp THEN
+    RAISE EXCEPTION 'The friendly has not been played yet';
+  END IF;
+  IF f.result_status IS NOT NULL THEN
+    RAISE EXCEPTION 'The result is already recorded';
+  END IF;
+  IF p_winner NOT IN (f.host_team, f.guest_team) THEN
+    RAISE EXCEPTION '% does not play in this friendly', p_winner;
+  END IF;
+  UPDATE friendly_match SET winner = p_winner, result_status = 'proposed' WHERE friendly_id = p_friendly;
+END $$;
+--> statement-breakpoint
+
+-- The invited team's leader confirms the result, or rejects it so the host records it again.
+CREATE OR REPLACE PROCEDURE sp_confirm_friendly_result(p_leader varchar, p_friendly int, p_confirm boolean)
+LANGUAGE plpgsql AS $$
+DECLARE
+  f record;  -- a friendly_match row (record: the table is created after this file, in migration 0014)
+BEGIN
+  SELECT * INTO f FROM friendly_match WHERE friendly_id = p_friendly FOR UPDATE;
+  IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM leader WHERE username = p_leader AND team_name = f.guest_team) THEN
+    RAISE EXCEPTION 'Only the leader of the invited team confirms the result';
+  END IF;
+  IF f.result_status IS DISTINCT FROM 'proposed' THEN
+    RAISE EXCEPTION 'There is no result waiting for confirmation';
+  END IF;
+  IF p_confirm THEN
+    UPDATE friendly_match SET result_status = 'confirmed' WHERE friendly_id = p_friendly;
+  ELSE
+    UPDATE friendly_match SET winner = NULL, result_status = NULL WHERE friendly_id = p_friendly;
+  END IF;
+END $$;
+--> statement-breakpoint
+
+-- ---------- history backfill (replaces the first version from migration 0014) ----------
+-- Fills in what results recorded before these rules did not store, so history, win streaks and loss
+-- protection start from the real record. Player and team points are left as they are. Re-runnable.
+--   * players_in_match.won / points_change: the player's current team won or lost (+25 / -15).
+--   * finished tournaments are replayed in order: a top-4 finish with 8+ places earns a protection, and a
+--     placement that costs points uses one up (points_change 0). Rows already settled by
+--     sp_distribute_prizes keep their values and only move the count.
+CREATE OR REPLACE PROCEDURE sp_backfill_history()
+LANGUAGE plpgsql AS $$
+DECLARE
+  r record;
+  v_prot int;
+  v_used boolean;
+  v_earned boolean;
+BEGIN
+  UPDATE players_in_match pm
+     SET won = (x.team_name = tm.winner),
+         points_change = CASE WHEN x.team_name = tm.winner THEN 25 ELSE -15 END
+    FROM teams_in_match tm,
+         (SELECT username, team_name FROM member WHERE status = 'accepted'
+          UNION ALL SELECT username, team_name FROM leader) x
+   WHERE tm.match_id = pm.match_id AND tm.winner IS NOT NULL AND pm.won IS NULL
+     AND x.username = pm.username AND x.team_name IN (tm.team1, tm.team2);
+
+  UPDATE team SET loss_protection = 0;
+  UPDATE alliance SET loss_protection = 0;
+  FOR r IN
+    SELECT 'team' AS kind, x.team_name AS side, x.placement, x.points_change, x.protection_used, x.protection_earned,
+           t.number_of_stages, t.end_date, t.tournament_id
+      FROM teams_in_tournament x JOIN tournament t USING (tournament_id)
+     WHERE x.status = 'approved' AND x.placement IS NOT NULL
+       AND EXISTS (SELECT 1 FROM prizes_in_tournament p WHERE p.tournament_id = t.tournament_id AND p.status = 'distributed')
+    UNION ALL
+    SELECT 'alliance', x.alliance_name, x.placement, x.points_change, x.protection_used, x.protection_earned,
+           t.number_of_stages, t.end_date, t.tournament_id
+      FROM alliances_in_tournament x JOIN tournament t USING (tournament_id)
+     WHERE x.status = 'approved' AND x.placement IS NOT NULL
+       AND EXISTS (SELECT 1 FROM prizes_in_tournament p WHERE p.tournament_id = t.tournament_id AND p.status = 'distributed')
+     ORDER BY end_date, tournament_id
+  LOOP
+    IF r.kind = 'team' THEN
+      SELECT loss_protection INTO v_prot FROM team WHERE team_name = r.side;
+    ELSE
+      SELECT loss_protection INTO v_prot FROM alliance WHERE alliance_name = r.side;
+    END IF;
+    IF r.points_change IS NOT NULL THEN
+      v_used := r.protection_used;
+      v_earned := r.protection_earned;
+    ELSE
+      v_used := placement_points(r.placement) < 0 AND v_prot > 0;
+      v_earned := r.placement <= 4 AND r.number_of_stages >= 3;
+      IF r.kind = 'team' THEN
+        UPDATE teams_in_tournament
+           SET protection_used = v_used, protection_earned = v_earned,
+               points_change = CASE WHEN v_used THEN 0 ELSE placement_points(r.placement) END
+         WHERE tournament_id = r.tournament_id AND team_name = r.side;
+      ELSE
+        UPDATE alliances_in_tournament
+           SET protection_used = v_used, protection_earned = v_earned,
+               points_change = CASE WHEN v_used THEN 0 ELSE placement_points(r.placement) END
+         WHERE tournament_id = r.tournament_id AND alliance_name = r.side;
+      END IF;
+    END IF;
+    IF r.kind = 'team' THEN
+      UPDATE team SET loss_protection = v_prot - v_used::int + v_earned::int WHERE team_name = r.side;
+    ELSE
+      UPDATE alliance SET loss_protection = v_prot - v_used::int + v_earned::int WHERE alliance_name = r.side;
+    END IF;
+  END LOOP;
 END $$;

@@ -119,8 +119,10 @@ leaderRouter.get("/leader/matches", leader, handle(async (req, res) => list(req,
                   SELECT username FROM leader WHERE team_name = $1
                   UNION ALL SELECT username FROM member WHERE team_name = $1 AND status = 'accepted')
                 ORDER BY 1) AS "lineup",
-         -- a result can be disputed until a later round is played or the prizes are distributed
-         (x.winner IS NOT NULL
+         disputes_left($1, x."tournamentId") AS "disputesLeft",
+         -- a result can be disputed until a later round is played or the prizes are distributed, and only
+         -- while the team has disputes left in the tournament (3, upheld ones given back)
+         (x.winner IS NOT NULL AND disputes_left($1, x."tournamentId") > 0
           AND NOT EXISTS (SELECT 1 FROM "match" later JOIN teams_in_match lt ON lt.match_id = later.match_id
                            WHERE later.tournament_id = x."tournamentId" AND later.round > x.round AND lt.winner IS NOT NULL)
           AND NOT EXISTS (SELECT 1 FROM prizes_in_tournament pt

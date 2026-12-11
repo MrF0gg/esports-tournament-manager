@@ -7,6 +7,7 @@ import {
   Btn, fmtDay, fmtTime, MatchLink, Page, Panel, Pill, Show, Table, TournamentLink, useData, useMe, useUser, type Me,
 } from "../lib/pageKit";
 import { useRegister } from "./TournamentPage";
+import { WinStreak } from "./ProfilesPages";
 
 /** The x-total-count of a list route. */
 function useTotal(path: string) {
@@ -52,6 +53,8 @@ function CompetitorDashboard({ me }: { me: Me }) {
   const joinReqs = useData<any[]>(leader ? "/leader/join-requests" : null);
   const short = useData<any[]>(leader ? "/leader/short-lineups" : null);
   const allianceReqs = useData<any[]>(me.isAllianceLeader ? "/leader/alliance-requests" : null);
+  const friendlies = useData<any>(leader && team ? "/leader/friendlies" : null);
+  const toAnswer = (friendlies.data?.friendlies ?? []).filter((f: any) => f.canRespond || f.canRecord || f.canConfirm);
 
   // matches of the player's team, newest first
   const teamGames = (played.data ?? []).filter((m) => team && (m.team1 === team || m.team2 === team));
@@ -67,6 +70,8 @@ function CompetitorDashboard({ me }: { me: Me }) {
     me.team?.status === "pending" && <Action key="wait" to="/teams" button="View request" text={`Your request to join ${me.team.name} is waiting for its leader.`} />,
     !!joinReqs.data?.length && <Action key="join" to="/teams" button="Review" text={`${joinReqs.data.length} player(s) asked to join your team.`} />,
     !!short.data?.length && <Action key="short" to="/matches" button="Pick players" text={`${short.data.length} upcoming match(es) do not have enough players in the lineup.`} />,
+    toAnswer.length > 0 && <Action key="friendly" to="/matches?tab=friendlies" button="Open friendlies"
+      text={`${toAnswer.length} friendly match(es) wait for you: an invitation to answer or a result to record or confirm.`} />,
     !!allianceReqs.data?.length && <Action key="ally" to="/alliances" button="Review" text={`${allianceReqs.data.length} team(s) asked to join your alliance.`} />,
   ].filter(Boolean);
 
@@ -81,10 +86,13 @@ function CompetitorDashboard({ me }: { me: Me }) {
       <div className="pg-grid">
         <Panel title="Wins and losses" desc="Matches you played in the lineup.">
           <Show from={stats}>{(s) => (
+            <>
+            <p className="pg-muted"><WinStreak streak={s.winStreak} next={s.nextWinMultiplier} /></p>
             <Donut center={`${Math.round(s.winRatePct)}%`} sub="win rate" segments={[
               { label: "Won", value: s.matchesWon, color: chartColors.win },
               { label: "Lost", value: Math.max(0, s.matchesPlayed - s.matchesWon), color: chartColors.loss },
             ]} />
+            </>
           )}</Show>
         </Panel>
         <Panel title="Rank progress" desc="Your points move with your match results.">

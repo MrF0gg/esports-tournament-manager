@@ -197,9 +197,12 @@ export const teams = pgTable(
     ),
     // join request approval by the alliance leader (not in the schema diagram)
     allianceStatus: varchar("alliance_status", { length: 20 }),
+    // tournaments in which a losing placement costs no points (earned by a top-4 finish with 8+ places)
+    lossProtection: integer("loss_protection").default(0).notNull(),
   },
   (t) => [
     check("teams_points_nonneg", sql`${t.points} >= 0`),
+    check("teams_loss_protection_nonneg", sql`${t.lossProtection} >= 0`),
     check(
       "teams_alliance_status_valid",
       sql`${t.allianceStatus} IN ('pending','accepted')`,
@@ -225,8 +228,12 @@ export const alliances = pgTable(
       .notNull()
       .unique()
       .references((): AnyPgColumn => teams.teamName, { onUpdate: "cascade" }),
+    lossProtection: integer("loss_protection").default(0).notNull(),
   },
-  (t) => [check("alliances_points_nonneg", sql`${t.points} >= 0`)],
+  (t) => [
+    check("alliances_points_nonneg", sql`${t.points} >= 0`),
+    check("alliances_loss_protection_nonneg", sql`${t.lossProtection} >= 0`),
+  ],
 );
 
 // ---------- PLAYER hierarchy (disjoint: Member | Leader) ----------
@@ -376,6 +383,10 @@ export const teamTournamentTeams = pgTable(
       .references(() => teams.teamName, { onUpdate: "cascade" }),
     placement: integer("placement"),
     status: varchar("status", { length: 20 }).default("pending").notNull(),
+    // set when the prizes are distributed
+    pointsChange: integer("points_change"),
+    protectionEarned: boolean("protection_earned").default(false).notNull(),
+    protectionUsed: boolean("protection_used").default(false).notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.tournamentId, t.teamName] }),
@@ -407,6 +418,10 @@ export const allianceTournamentAlliances = pgTable(
       .references(() => alliances.allianceName, { onUpdate: "cascade" }),
     placement: integer("placement"),
     status: varchar("status", { length: 20 }).default("pending").notNull(),
+    // set when the prizes are distributed
+    pointsChange: integer("points_change"),
+    protectionEarned: boolean("protection_earned").default(false).notNull(),
+    protectionUsed: boolean("protection_used").default(false).notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.tournamentId, t.allianceName] }),
@@ -516,6 +531,10 @@ export const playerMatches = pgTable(
     username: varchar("username", { length: 50 })
       .notNull()
       .references(() => players.username, { onUpdate: "cascade" }), // history blocks deletion
+    // set when the result is recorded: whether the player's team won, and the points it gave them
+    // (a win streak multiplies the win points, so a changed result undoes exactly this amount)
+    won: boolean("won"),
+    pointsChange: integer("points_change"),
   },
   (t) => [primaryKey({ columns: [t.matchId, t.username] })],
 );
@@ -540,5 +559,37 @@ export const disputes = pgTable(
       "disputes_status_valid",
       sql`${t.status} IN ('pending','upheld','rejected')`,
     ),
+  ],
+);
+
+// Friendly match: a leader of a Master-or-higher team invites any other team. No tournament, no points.
+// The host records the winner and the invited team confirms it.
+export const friendlyMatches = pgTable(
+  "friendly_match",
+  {
+    friendlyId: serial("friendly_id").primaryKey(),
+    hostTeam: varchar("host_team", { length: 100 })
+      .notNull()
+      .references(() => teams.teamName, { onUpdate: "cascade", onDelete: "cascade" }),
+    guestTeam: varchar("guest_team", { length: 100 })
+      .notNull()
+      .references(() => teams.teamName, { onUpdate: "cascade", onDelete: "cascade" }),
+    gameName: varchar("game", { length: 100 })
+      .notNull()
+      .references(() => games.gameName, { onUpdate: "cascade" }),
+    scheduledTime: timestamp("scheduled_time").notNull(),
+    venueId: integer("venue_id").references(() => venues.venueId, { onUpdate: "cascade" }),
+    status: varchar("status", { length: 20 }).default("invited").notNull(),
+    winner: varchar("winner", { length: 100 }).references(() => teams.teamName, { onUpdate: "cascade" }),
+    resultStatus: varchar("result_status", { length: 20 }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    check("friendly_distinct", sql`${t.hostTeam} <> ${t.guestTeam}`),
+    check("friendly_status_valid", sql`${t.status} IN ('invited','accepted','declined','cancelled')`),
+    check("friendly_result_status_valid", sql`${t.resultStatus} IS NULL OR ${t.resultStatus} IN ('proposed','confirmed')`),
+    check("friendly_winner_valid", sql`${t.winner} IS NULL OR ${t.winner} IN (${t.hostTeam}, ${t.guestTeam})`),
+    check("friendly_result_together", sql`(${t.winner} IS NULL) = (${t.resultStatus} IS NULL)`),
+    check("friendly_result_when_accepted", sql`${t.winner} IS NULL OR ${t.status} = 'accepted'`),
   ],
 );

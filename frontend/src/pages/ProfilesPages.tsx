@@ -1,8 +1,10 @@
 // Public detail pages: one team, one alliance, one player
 import { useParams } from "react-router";
 import {
-  enc, fmtDay, MatchLink, Page, Panel, PlayerLink, Show, StatusPill, Table, TeamLink, TournamentLink, useData, placeLabel, Pill,
+  enc, fmtDay, MatchLink, Page, Panel, PlayerLink, Show, StatusPill, Table, TeamLink, TournamentLink, useData, Pill,
+  PlacementCell, protectionText, TournamentPoints,
 } from "../lib/pageKit";
+import { TeamFriendlies } from "../components/matches/Friendlies";
 import { TeamCard, TeamHistory } from "./TeamsPage";
 import { RankWheel, ShareDonut, WinLossDonut } from "../components/stats/StatCharts";
 
@@ -12,6 +14,7 @@ export function TeamDetailPage() {
     <Page title={name} intro="Team roster, rank and tournament history.">
       <TeamCard key={name} team={name} />
       <TeamHistory key={`h-${name}`} team={name} />
+      <TeamFriendlies key={`f-${name}`} team={name} />
     </Page>
   );
 }
@@ -27,6 +30,8 @@ export function AllianceDetailPage() {
           <div className="pg-grid">
             <Panel title="Alliance rank" desc={<>Led by {d.leader ? <PlayerLink name={d.leader} /> : "-"}.</>}>
               <RankWheel points={d.points} rankName={d.rankName} />
+              <p className="pg-muted"><Pill tone={d.lossProtection > 0 ? "ok" : undefined}>Loss protection: {d.lossProtection}</Pill>{" "}
+                {protectionText(d.lossProtection)}</p>
             </Panel>
             <Panel title="Points by team" desc="How much each team brings to the alliance.">
               <ShareDonut center={d.teams.length} sub="teams" items={d.teams.map((t: any) => ({ label: t.name, value: t.points }))} />
@@ -48,11 +53,22 @@ export function AllianceDetailPage() {
             { key: "tournamentName", title: "Tournament", render: (r) => <TournamentLink id={r.tournamentId} name={r.tournamentName} /> },
             { key: "startDate", title: "Starts", render: (r) => fmtDay(r.startDate) },
             { key: "registrationStatus", title: "Registration", render: (r) => <StatusPill value={r.registrationStatus} /> },
-            { key: "placement", title: "Placement", render: (r) => placeLabel(r.placement) },
+            { key: "placement", title: "Placement", render: (r) => <PlacementCell row={r} /> },
+            { key: "pointsChange", title: "Points", render: (r) => <TournamentPoints row={r} /> },
           ]} />
         )}</Show>
       </Panel>
     </Page>
+  );
+}
+
+/** Wins in a row and what the next win is worth (x1.1 from the third win, up to x1.5; a loss resets it). */
+export function WinStreak({ streak, next }: { streak: number; next: number }) {
+  return (
+    <>
+      <Pill tone={streak >= 2 ? "ok" : undefined}>Win streak: {streak}</Pill>{" "}
+      {next > 1 ? `The next win is worth x${next.toFixed(1)} points.` : "From the third win in a row, wins are worth more points (up to x1.5)."}
+    </>
   );
 }
 
@@ -67,6 +83,7 @@ export function PlayerDetailPage() {
         <div className="pg-grid">
           <Panel title="Rank progress" desc={<>{d.isTeamLeader ? "Leads" : d.team ? "Plays for" : "No team"} {d.team && <TeamLink name={d.team} />}</>}>
             <RankWheel points={d.points} rankName={d.rankName} />
+            <p className="pg-muted"><WinStreak streak={d.winStreak} next={d.nextWinMultiplier} /></p>
           </Panel>
           <Panel title="Wins and losses" desc="Finished matches this player was in the lineup for, counted for their current team.">
             {/* a lineup player played for their team in that match */}

@@ -8,6 +8,7 @@ import {
 import { OrganizerMatches } from "./organizerTools";
 import MatchTable from "../components/matches/MatchTable";
 import MatchTableOperations from "../components/matches/MatchTableOperations";
+import { LeaderFriendlies, TeamFriendlies } from "../components/matches/Friendlies";
 
 function Schedule() {
   return (
@@ -141,7 +142,7 @@ function OrganizerResults() {
   );
 }
 
-type Tab = "mine" | "lineups" | "alliance" | "results" | "all";
+type Tab = "mine" | "lineups" | "alliance" | "friendlies" | "results" | "all";
 
 export default function MatchesPage() {
   const user = useUser();
@@ -153,10 +154,12 @@ export default function MatchesPage() {
     { id: "mine" as Tab, label: "My matches", hidden: !competitor },
     { id: "lineups" as Tab, label: "Lineups", hidden: !me.data?.isTeamLeader || !team },
     { id: "alliance" as Tab, label: "Alliance matches", hidden: !me.data?.isAllianceLeader },
+    { id: "friendlies" as Tab, label: "Friendlies", hidden: !team },
     { id: "results" as Tab, label: "Record results", hidden: !organizer },
     { id: "all" as Tab, label: "All matches" },
   ];
-  const [tab, setTab] = useTab(tabs);
+  // ?tab=friendlies opens that tab (the dashboard links to it)
+  const [tab, setTab] = useTab(tabs, new URLSearchParams(window.location.search).get("tab") as Tab | undefined ?? undefined);
   return (
     <Page title="Matches" intro={organizer
       ? "Follow every match and record the results of your tournaments."
@@ -166,6 +169,7 @@ export default function MatchesPage() {
       {tab === "mine" && <MyMatches team={team} />}
       {tab === "lineups" && team && <Lineups team={team} />}
       {tab === "alliance" && <AllianceMatches />}
+      {tab === "friendlies" && team && (me.data?.isTeamLeader ? <LeaderFriendlies team={team} /> : <TeamFriendlies team={team} title="Our friendlies" />)}
       {tab === "results" && <OrganizerResults />}
       {tab === "all" && <Schedule />}
     </Page>

@@ -403,6 +403,9 @@ async function seed(db: Parameters<Parameters<typeof root.transaction>[0]>[0]) {
     await db.insert(s.bans).values({ username, startDate: addDays(today, -3 - i), endDate: addDays(today, 30 + i), adminName: "admin" });
     await db.update(s.users).set({ banned: true }).where(sql`${s.users.username} = ${username}`);
   }
+
+  // win/loss of every lineup player and the loss protection earned so far (migration 0014)
+  await db.execute(sql`CALL sp_backfill_history()`);
 }
 
 // one transaction: participation rules are checked when it commits

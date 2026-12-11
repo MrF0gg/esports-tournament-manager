@@ -275,9 +275,43 @@ const statusTone: Record<string, "ok" | "bad" | "warn" | "info"> = {
   played: "ok", completed: "ok", accepted: "ok", approved: "ok", distributed: "ok", upheld: "ok", active: "bad",
   upcoming: "info", ongoing: "warn", pending: "warn", "awaiting result": "warn", future: "info",
   rejected: "bad",
+  // friendlies
+  invited: "warn", "awaiting confirmation": "warn", declined: "bad", cancelled: "bad",
 };
 export const StatusPill = ({ value }: { value?: string | null }) =>
   value ? <Pill tone={statusTone[value]}>{value}</Pill> : <>-</>;
+
+type HistoryRow = { placement?: number | null; registrationStatus?: string | null; stage?: string;
+  pointsChange?: number | null; protectionUsed?: boolean; protectionEarned?: boolean };
+
+/** Why a history row has no placement or points yet. */
+const notYet = (row: HistoryRow) =>
+  row.registrationStatus === "rejected" ? "Not entered"
+    : row.registrationStatus === "pending" ? "Waiting for approval"
+    : row.stage === "upcoming" ? "Not started"
+    : row.stage === "ongoing" ? "In progress" : "-";
+
+/** Placement in a tournament history, or why there is none yet. */
+export const PlacementCell = ({ row }: { row: HistoryRow }) =>
+  <>{row.placement ? placeLabel(row.placement) : <span className="pg-muted">{notYet(row)}</span>}</>;
+
+/** Points a team or alliance got for a tournament placement, with its loss protection. */
+export function TournamentPoints({ row }: { row: HistoryRow }) {
+  return (
+    <>
+      {row.pointsChange == null
+        ? <span className="pg-muted">{row.placement && row.stage !== "finished" ? "When prizes are given" : notYet(row)}</span>
+        : row.pointsChange > 0 ? `+${row.pointsChange}` : row.pointsChange}
+      {row.protectionUsed && <> <Pill tone="info">protected</Pill></>}
+      {row.protectionEarned && <> <Pill tone="ok">+1 protection</Pill></>}
+    </>
+  );
+}
+
+/** "Loss protection: n", explained. */
+export const protectionText = (n: number) => n > 0
+  ? `Loss protection: ${n}. The next ${n === 1 ? "tournament" : `${n} tournaments`} where a placement would cost points cost${n === 1 ? "s" : ""} nothing.`
+  : "No loss protection. A top-4 finish in a tournament with 8 or more places earns one.";
 
 export function Btn({ children, onClick, kind = "ghost", disabled, type = "button", small, title }: {
   children: ReactNode; onClick?: () => void; kind?: "primary" | "ghost" | "danger"; disabled?: boolean;

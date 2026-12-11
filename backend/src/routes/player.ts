@@ -41,7 +41,9 @@ playerRouter.get("/player/matches", player, handle((req, res) => list(req, res, 
 playerRouter.get("/player/stats", player, handle((req) => one(`
   SELECT p.username, COALESCE(s.team_name, l.team_name, m.team_name) AS "teamName", p.points, r.rank_name AS "rankName",
          COALESCE(s.matches_played, 0)::int AS "matchesPlayed", COALESCE(s.matches_won, 0)::int AS "matchesWon",
-         COALESCE(s.win_rate_pct, 0)::float8 AS "winRatePct"
+         COALESCE(s.win_rate_pct, 0)::float8 AS "winRatePct",
+         player_win_streak(p.username) AS "winStreak",
+         streak_multiplier(player_win_streak(p.username) + 1)::float8 AS "nextWinMultiplier"
     FROM player p
     JOIN rank r ON r.rank_id = p.rank
     LEFT JOIN leader l ON l.username = p.username

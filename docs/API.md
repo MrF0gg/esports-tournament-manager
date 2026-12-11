@@ -30,7 +30,8 @@ Base address: `http://localhost:4000`. Bodies and responses are JSON.
 | `GET /matches/:id` | match with `lineups, formerPlayers` |
 | `GET /teams` (list), `/teams/:name`, `/teams/:name/history` | team, `roster`, history |
 | `GET /alliances` (list), `/alliances/:name`, `/alliances/:name/history` | alliance, `teams`, history |
-| `GET /players/:username` | `username, points, rankName, team, isTeamLeader` |
+| `GET /players/:username` | `username, points, rankName, team, isTeamLeader, winStreak, nextWinMultiplier` |
+| `GET /friendlies` (list) | friendly rows `hostTeam, guestTeam, game, scheduledTime, venueName, state, winner, resultStatus`; `teams_like=<team>` finds a team's |
 | `GET /leaderboards/players`, `/teams`, `/alliances` (list) | `position, name, points, rankName` |
 | `GET /games`, `/venues`, `/sponsors`, `/referees` (list), `/ranks` | lookup rows |
 
@@ -39,7 +40,7 @@ Base address: `http://localhost:4000`. Bodies and responses are JSON.
 |---|---|---|
 | `GET /player/team` | | `team` (`name, status, isLeader, leader, points, rankName`) or `null` |
 | `GET /player/matches` (list) | | match rows with `inLineup` |
-| `GET /player/stats` | | `points, rankName, matchesPlayed, matchesWon, winRatePct` |
+| `GET /player/stats` | | `points, rankName, matchesPlayed, matchesWon, winRatePct, winStreak, nextWinMultiplier` |
 | `POST /player/teams` | `team` | creates a team led by the caller |
 | `POST /player/join-requests` | `team` | one pending request at a time (409 until it is cancelled or decided) |
 | `POST /player/team/leave` | | also cancels a pending request |
@@ -60,7 +61,13 @@ Role `player`; leadership is checked by the server.
 | `POST /leader/registrations` | `tournamentId` | team, or the alliance for alliance tournaments |
 | `DELETE /leader/registrations/:tournamentId` | | withdraws before the start, if no matches are scheduled |
 | `GET /leader/disputes` | | own disputes and outcomes |
-| `POST /leader/disputes` | `matchId, description` | |
+| `POST /leader/disputes` | `matchId, description` | at most 3 per team per tournament; upheld ones are given back (`disputesLeft` on `GET /leader/matches`) |
+| `GET /leader/friendlies` | | `team, rankName, canHost, friendlies[]` with `role, opponent, canRespond, canCancel, canRecord, canConfirm` |
+| `POST /leader/friendlies` | `guest, game, time, venueId?` | host a friendly (Master or higher team); returns the friendly |
+| `POST /leader/friendlies/respond` | `friendlyId, accept` | invited team accepts or declines |
+| `POST /leader/friendlies/cancel` | `friendlyId` | before it starts: the host, or either leader once accepted |
+| `POST /leader/friendlies/result` | `friendlyId, winner` | host records the winner after the start time |
+| `POST /leader/friendlies/confirm` | `friendlyId, confirm` | invited team confirms, or rejects so the host records it again |
 | `POST /leader/alliances` | `alliance` | creates an alliance |
 | `POST /leader/alliance-requests` | `alliance` | asks to join; one pending request at a time |
 | `POST /leader/alliance-teams/remove` | `team` | leave, cancel a request, or remove a team |
@@ -123,6 +130,20 @@ register or be approved; an alliance needs a different such team for each game. 
 the reason `Not enough players`. When an alliance round is drawn, each game goes to a team big enough for it (games
 needing the most players choose first), and an alliance leader cannot swap a team into a game it is too small for.
 `GET /matches/:id` includes `playersNeeded`.
+
+**Win streaks.** A win gives 25 points times the player's streak multiplier: x1 for the first two wins in a row,
+x1.1 for the third, 0.1 more for each further win, at most x1.5 (seventh and later). A loss gives -15 and resets the
+streak. Each lineup entry keeps the outcome and the points it gave (`players_in_match.won, points_change`), so a
+corrected or overturned result takes back exactly that amount. Friendlies do not count.
+
+**Loss protection.** A team (team tournaments) or alliance (alliance tournaments) that finishes in the top 4 of a
+tournament with 8 or more places earns one. When prizes are distributed, a placement that would cost points uses one
+up instead, but only if it really stops a loss (not at 0 points). Protection adds up. Team and alliance histories show
+`pointsChange, protectionEarned, protectionUsed`; teams and alliances show `lossProtection`.
+
+**Friendlies.** A leader of a Master-or-higher team invites any team. Both teams need enough players for the game and
+must be free that hour; a venue other than an online one must be free too. Friendlies give no points. Tournament draws
+skip hours in which a team has an accepted friendly.
 
 ## Admin
 | Method and path | Body | Returns / effect |

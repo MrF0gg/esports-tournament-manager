@@ -54,7 +54,9 @@ leaderboard("/leaderboards/alliances", "alliance", "alliance_name");
 publicRouter.get("/players/:username", handle(async (req) => {
   const { teamName, ...player } = await one(`
     SELECT p.username AS "id", p.username, p.points, r.rank_name AS "rankName",
-           COALESCE(l.team_name, m.team_name) AS "teamName", l.username IS NOT NULL AS "isTeamLeader"
+           COALESCE(l.team_name, m.team_name) AS "teamName", l.username IS NOT NULL AS "isTeamLeader",
+           player_win_streak(p.username) AS "winStreak",
+           streak_multiplier(player_win_streak(p.username) + 1)::float8 AS "nextWinMultiplier"
       FROM player p
       JOIN rank r ON r.rank_id = p.rank
       LEFT JOIN leader l ON l.username = p.username

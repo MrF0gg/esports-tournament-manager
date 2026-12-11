@@ -2,8 +2,8 @@
 import { useState } from "react";
 import { api, refreshStoredUser } from "../lib/apiClient";
 import {
-  AllianceLink, Btn, ConfirmBtn, enc, Field, fmtDay, FormRow, Input, Page, Panel, Select, Show, StatusPill,
-  Table, Tabs, TeamLink, TournamentLink, useAction, useData, useMe, useTab, placeLabel, type Me,
+  AllianceLink, Btn, ConfirmBtn, PlacementCell, Pill, protectionText, TournamentPoints, enc, Field, fmtDay, FormRow, Input, Page, Panel, Select, Show, StatusPill,
+  Table, Tabs, TeamLink, TournamentLink, useAction, useData, useMe, useTab, type Me,
 } from "../lib/pageKit";
 import RosterTable from "../components/teams/RosterTable";
 import JoinRequestTable from "../components/teams/JoinRequestTable";
@@ -33,8 +33,11 @@ export function TeamHistory({ team }: { team: string }) {
           <Table rows={d.tournaments} empty="No tournaments yet." columns={[
             { key: "tournamentName", title: "Tournament", render: (r) => <TournamentLink id={r.tournamentId} name={r.tournamentName} /> },
             { key: "startDate", title: "Starts", render: (r) => fmtDay(r.startDate) },
-            { key: "registrationStatus", title: "Registration", render: (r) => <StatusPill value={r.registrationStatus} /> },
-            { key: "placement", title: "Placement", render: (r) => placeLabel(r.placement) },
+            { key: "entry", title: "Entered as", render: (r) => r.entry === team ? "Team" : <AllianceLink name={r.entry} /> },
+            { key: "registrationStatus", title: "Registration", render: (r) => r.registrationStatus
+                ? <StatusPill value={r.registrationStatus} /> : <span className="pg-muted">Not registered</span> },
+            { key: "placement", title: "Placement", render: (r) => <PlacementCell row={r} /> },
+            { key: "pointsChange", title: "Points", render: (r) => <TournamentPoints row={r} /> },
             { key: "record", title: "W–L", render: (r) => `${r.matchesWon}–${r.matchesLost}` },
           ]} />
         </>
@@ -52,6 +55,8 @@ export function TeamCard({ team, leaderTools, onChange }: { team: string; leader
         <div className="pg-grid">
           <Panel title="Team rank" desc="Team points change with tournament placements.">
             <RankWheel points={d.points} rankName={d.rankName} />
+            <p className="pg-muted"><Pill tone={d.lossProtection > 0 ? "ok" : undefined}>Loss protection: {d.lossProtection}</Pill>{" "}
+              {protectionText(d.lossProtection)}</p>
           </Panel>
           <Panel title="Players by rank" desc={<>Alliance: {d.allianceName ? <AllianceLink name={d.allianceName} /> : "none"}</>}>
             <ShareDonut center={d.roster.length} sub="players" items={countBy(d.roster, (p: any) => p.rankName)} />
