@@ -4,8 +4,13 @@ import { useState } from "react";
 import { api } from "../../lib/apiClient";
 import {
   Btn, ConfirmBtn, Field, fmtTime, FormRow, Input, Notice, Panel, Pill, Select, Show, StatusPill, Table, TeamLink,
-  todayIso, useAction, useData,
+  useAction, useData,
 } from "../../lib/pageKit";
+
+/** the browser's time zone, e.g. "Africa/Cairo" */
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** today's date on this computer's clock, as YYYY-MM-DD */
+const localDay = () => new Date().toLocaleDateString("en-CA");
 
 function HostForm({ team, onHosted }: { team: string; onHosted: () => void }) {
   const act = useAction();
@@ -19,13 +24,13 @@ function HostForm({ team, onHosted }: { team: string; onHosted: () => void }) {
   const [venue, setVenue] = useState("");
   const submit = () => act.run(
     () => api.post("/leader/friendlies", {
-      guest, game, time: `${day}T${time}:00Z`, ...(venue ? { venueId: Number(venue) } : {}),
+      guest, game, time: new Date(`${day}T${time}:00`).toISOString(), ...(venue ? { venueId: Number(venue) } : {}),
     }),
     `${guest} is invited. The friendly is on once they accept.`,
     () => { setGuest(""); onHosted(); },
   );
   return (
-    <Panel title="Host a friendly" desc="Invite any team, of any rank. Both teams need enough players for the game and a free hour. Times are UTC.">
+    <Panel title="Host a friendly" desc={`Invite any team, of any rank. Both teams need enough players for the game and a free hour. Times are in your time zone (${zone}).`}>
       {act.banner}
       <FormRow onSubmit={submit}>
         <Field label="Opponent" wide>
@@ -37,8 +42,8 @@ function HostForm({ team, onHosted }: { team: string; onHosted: () => void }) {
           <Select required placeholder="Choose a game" value={game} onChange={setGame}
             options={(games.data ?? []).map((g) => ({ value: g.name, label: `${g.name} (${g.teamSize}v${g.teamSize})` }))} />
         </Field>
-        <Field label="Day"><Input type="date" required min={todayIso()} value={day} onChange={(e) => setDay(e.target.value)} /></Field>
-        <Field label="Time (UTC)"><Input type="time" required step={900} value={time} onChange={(e) => setTime(e.target.value)} /></Field>
+        <Field label="Day"><Input type="date" required min={localDay()} value={day} onChange={(e) => setDay(e.target.value)} /></Field>
+        <Field label={`Time (${zone})`}><Input type="time" required step={900} value={time} onChange={(e) => setTime(e.target.value)} /></Field>
         <Field label="Venue">
           <Select placeholder="No venue" value={venue} onChange={setVenue}
             options={(venues.data ?? []).map((v) => ({ value: v.id, label: `${v.name} (${v.city})` }))} />

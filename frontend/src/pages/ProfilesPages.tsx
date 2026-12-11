@@ -6,6 +6,7 @@ import {
 } from "../lib/pageKit";
 import { TeamFriendlies } from "../components/matches/Friendlies";
 import { TeamCard, TeamHistory } from "./TeamsPage";
+import { AllianceHistory } from "./AlliancesPage";
 import { RankWheel, ShareDonut, WinLossDonut } from "../components/stats/StatCharts";
 
 export function TeamDetailPage() {
@@ -22,7 +23,6 @@ export function TeamDetailPage() {
 export function AllianceDetailPage() {
   const { name = "" } = useParams();
   const a = useData<any>(`/alliances/${enc(name)}`);
-  const h = useData<any>(`/alliances/${enc(name)}/history`);
   return (
     <Page title={name} intro="An alliance of teams, led by the leader of its founding team.">
       <Show from={a}>{(d) => (
@@ -47,17 +47,7 @@ export function AllianceDetailPage() {
           </Panel>
         </>
       )}</Show>
-      <Panel title="History" desc="Alliance tournaments entered and placements.">
-        <Show from={h}>{(d) => (
-          <Table rows={d.tournaments} empty="No tournaments yet." columns={[
-            { key: "tournamentName", title: "Tournament", render: (r) => <TournamentLink id={r.tournamentId} name={r.tournamentName} /> },
-            { key: "startDate", title: "Starts", render: (r) => fmtDay(r.startDate) },
-            { key: "registrationStatus", title: "Registration", render: (r) => <StatusPill value={r.registrationStatus} /> },
-            { key: "placement", title: "Placement", render: (r) => <PlacementCell row={r} /> },
-            { key: "pointsChange", title: "Points", render: (r) => <TournamentPoints row={r} /> },
-          ]} />
-        )}</Show>
-      </Panel>
+      <AllianceHistory key={`h-${name}`} alliance={name} />
     </Page>
   );
 }

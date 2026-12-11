@@ -2,14 +2,47 @@
 import { useState } from "react";
 import { api, refreshStoredUser } from "../lib/apiClient";
 import {
-  AllianceLink, Btn, ConfirmBtn, enc, Field, FormRow, Input, Page, Panel, Select, Show, Tabs, useAction,
-  useData, useMe, useTab, type Me,
+  AllianceLink, Btn, ConfirmBtn, enc, Field, fmtDay, FormRow, Input, Page, Panel, Pill, PlacementCell, protectionText, Select, Show,
+  StatusPill, Table, Tabs, TournamentLink, TournamentPoints, useAction, useData, useMe, useTab, type Me,
 } from "../lib/pageKit";
 import AllianceTeamsTable from "../components/alliances/AllianceTeamsTable";
 import AllianceRequestTable from "../components/alliances/AllianceRequestTable";
 import AllianceTable from "../components/alliances/AllianceTable";
 import AllianceTableOperations from "../components/alliances/AllianceTableOperations";
-import { RankWheel, ShareDonut } from "../components/stats/StatCharts";
+import { RankWheel, ShareDonut, WinLossBars, WinLossDonut } from "../components/stats/StatCharts";
+
+/** An alliance's tournaments: registration, placement, points and the games its teams won and lost. */
+export function AllianceHistory({ alliance }: { alliance: string }) {
+  const h = useData<any>(`/alliances/${enc(alliance)}/history`);
+  return (
+    <Panel title="History" desc="Alliance tournaments entered, placements and games won and lost by the alliance's teams.">
+      <Show from={h}>{(d) => (
+        <>
+          <div className="pg-grid">
+            <div>
+              <h4 className="pg-chart-title">Wins and losses</h4>
+              <WinLossDonut won={d.matchesWon} lost={d.matchesLost} />
+            </div>
+            <div>
+              <h4 className="pg-chart-title">By tournament</h4>
+              <WinLossBars empty="No finished matches yet."
+                rows={d.tournaments.filter((r: any) => r.matchesPlayed > 0).slice(0, 6)
+                  .map((r: any) => ({ label: r.tournamentName, won: r.matchesWon, lost: r.matchesLost }))} />
+            </div>
+          </div>
+          <Table rows={d.tournaments} empty="No tournaments yet." columns={[
+            { key: "tournamentName", title: "Tournament", render: (r) => <TournamentLink id={r.tournamentId} name={r.tournamentName} /> },
+            { key: "startDate", title: "Starts", render: (r) => fmtDay(r.startDate) },
+            { key: "registrationStatus", title: "Registration", render: (r) => <StatusPill value={r.registrationStatus} /> },
+            { key: "placement", title: "Placement", render: (r) => <PlacementCell row={r} /> },
+            { key: "pointsChange", title: "Points", render: (r) => <TournamentPoints row={r} /> },
+            { key: "record", title: "W–L", render: (r) => `${r.matchesWon}–${r.matchesLost}` },
+          ]} />
+        </>
+      )}</Show>
+    </Panel>
+  );
+}
 
 function NoAlliance({ onChange }: { onChange: () => void }) {
   const act = useAction();
@@ -69,6 +102,8 @@ function MyAlliance({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         <div className="pg-grid">
           <Panel title={<>Rank of <AllianceLink name={d.name} /></>} desc="Alliance points change with tournament placements.">
             <RankWheel points={d.points} rankName={d.rankName} />
+            <p className="pg-muted"><Pill tone={d.lossProtection > 0 ? "ok" : undefined}>Loss protection: {d.lossProtection}</Pill>{" "}
+              {protectionText(d.lossProtection)}</p>
           </Panel>
           <Panel title="Points by team" desc="How much each team brings to the alliance.">
             <ShareDonut center={d.teams.length} sub="teams" items={d.teams.map((t: any) => ({ label: t.name, value: t.points }))} />
@@ -89,6 +124,7 @@ function MyAlliance({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           <AllianceTeamsTable teams={d.teams} leadingTeam={d.leadingTeam} myTeam={myTeam} leads={leads} onChange={reload} />
           {leads && <p className="pg-muted">To leave the alliance yourself, first make another team the leading team.</p>}
         </Panel>
+        <AllianceHistory alliance={d.name} />
       </>
     )}</Show>
   );

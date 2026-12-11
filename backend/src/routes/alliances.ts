@@ -31,18 +31,36 @@ allianceRouter.get("/alliances/:name", handle(async (req) => {
   return { ...alliance, teams };
 }));
 
+// alliance tournaments the alliance registered for, with the games its teams won and lost in each
 allianceRouter.get("/alliances/:name/history", handle(async (req) => {
   const alliance = await find(req.params.name);
   const tournaments = await many(`
+    WITH played AS (
+      SELECT m.tournament_id, count(tm.winner)::int AS played,
+             count(*) FILTER (WHERE tm.winner IN (SELECT team_name FROM team
+                                                   WHERE alliance_name = $1 AND alliance_status = 'accepted'))::int AS won
+        FROM "match" m JOIN teams_in_match tm ON tm.match_id = m.match_id
+        JOIN alliances_in_tournament ai ON ai.tournament_id = m.tournament_id AND ai.alliance_name = $1
+       WHERE EXISTS (SELECT 1 FROM team te WHERE te.alliance_name = $1 AND te.alliance_status = 'accepted'
+                        AND te.team_name IN (tm.team1, tm.team2))
+       GROUP BY m.tournament_id)
     SELECT t.tournament_id AS "tournamentId", t.tournament_name AS "tournamentName", t.start_date AS "startDate",
            aa.status AS "registrationStatus", aa.placement, aa.points_change AS "pointsChange",
            aa.protection_earned AS "protectionEarned", aa.protection_used AS "protectionUsed",
            CASE WHEN EXISTS (SELECT 1 FROM prizes_in_tournament pz WHERE pz.tournament_id = t.tournament_id AND pz.status = 'distributed')
                   THEN 'finished'
                 WHEN EXISTS (SELECT 1 FROM "match" m WHERE m.tournament_id = t.tournament_id) THEN 'ongoing'
-                ELSE 'upcoming' END AS "stage"
+                ELSE 'upcoming' END AS "stage",
+           COALESCE(p.played, 0) AS "matchesPlayed", COALESCE(p.won, 0) AS "matchesWon",
+           COALESCE(p.played - p.won, 0) AS "matchesLost"
       FROM alliances_in_tournament aa JOIN tournament t USING (tournament_id)
+      LEFT JOIN played p USING (tournament_id)
      WHERE aa.alliance_name = $1
      ORDER BY t.start_date DESC, t.tournament_id`, [alliance.name]);
-  return { alliance: alliance.name, tournaments };
+  const total = (key: string) => tournaments.reduce((sum, t) => sum + t[key], 0);
+  return {
+    alliance: alliance.name,
+    matchesPlayed: total("matchesPlayed"), matchesWon: total("matchesWon"), matchesLost: total("matchesLost"),
+    tournaments,
+  };
 }));
