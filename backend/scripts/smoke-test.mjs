@@ -840,7 +840,7 @@ check("a Master team can host friendlies", r.status === 200 && r.body.canHost ==
 check("a Silver team cannot", (await req("GET", "/leader/friendlies", null, silver)).body.canHost === false);
 r = await req("POST", "/leader/friendlies", { guest: "Casablanca Corsairs", game: "Valorant", time: "2999-12-20T03:00:00Z" }, silver);
 check("a lower-ranked team cannot host", r.status === 409 && /Master/.test(r.body.error), JSON.stringify(r));
-r = await req("POST", "/leader/friendlies", { guest: "Rabat Raptors", game: "Valorant", time: "2999-12-20T03:00:00Z", venueId: 1 }, master);
+r = await req("POST", "/leader/friendlies", { guest: "Rabat Raptors", game: "Valorant", time: "2999-12-20T03:00:00Z" }, master);
 check("host invites a team of any rank", r.status === 200 && r.body.state === "invited" && r.body.guestTeam === "Rabat Raptors", JSON.stringify(r));
 const friendly = r.body.id;
 r = await req("POST", "/leader/friendlies", { guest: "Cologne Comets", game: "Valorant", time: "2999-12-20T03:30:00Z" }, master);
@@ -856,9 +856,24 @@ await status("the invited team accepts", "POST", "/leader/friendlies/respond", s
 await status("no result before the friendly is played", "POST", "/leader/friendlies/result", master, 409, { friendlyId: friendly, winner: "Rabat Raptors" });
 r = await req("GET", "/friendlies?teams_like=Rabat%20Raptors");
 check("friendlies are public", r.body.some((f) => f.id === friendly && f.state === "upcoming"), JSON.stringify(r.body).slice(0, 300));
+check("only the host can start it", (await req("GET", "/leader/friendlies", null, master)).body.friendlies.find((f) => f.id === friendly)?.canStart === true
+  && (await req("GET", "/leader/friendlies", null, silver)).body.friendlies.find((f) => f.id === friendly)?.canStart === false);
+await status("the invited team cannot start it", "POST", "/leader/friendlies/start", silver, 409, { friendlyId: friendly });
 await status("either leader cancels an accepted friendly", "POST", "/leader/friendlies/cancel", silver, 200, { friendlyId: friendly });
 check("cancelled", (await req("GET", "/friendlies?teams_like=Rabat%20Raptors")).body.find((f) => f.id === friendly)?.state === "cancelled");
 await status("a cancelled friendly cannot be accepted", "POST", "/leader/friendlies/respond", silver, 409, { friendlyId: friendly, accept: true });
+await status("a cancelled friendly cannot be started", "POST", "/leader/friendlies/start", master, 409, { friendlyId: friendly });
+r = await req("POST", "/leader/friendlies", { guest: "Rabat Raptors", game: "Valorant", time: "2999-12-22T03:00:00Z" }, master);
+const startEarly = r.body.id;
+await status("an invitation cannot be started", "POST", "/leader/friendlies/start", master, 409, { friendlyId: startEarly });
+await status("accepted", "POST", "/leader/friendlies/respond", silver, 200, { friendlyId: startEarly, accept: true });
+await status("the host starts it early", "POST", "/leader/friendlies/start", master, 200, { friendlyId: startEarly });
+check("it waits for its result", (await req("GET", "/friendlies?teams_like=Rabat%20Raptors")).body.find((f) => f.id === startEarly)?.state === "awaiting result");
+await status("not twice", "POST", "/leader/friendlies/start", master, 409, { friendlyId: startEarly });
+await status("a started friendly cannot be cancelled", "POST", "/leader/friendlies/cancel", silver, 409, { friendlyId: startEarly });
+await status("the host records the result straight away", "POST", "/leader/friendlies/result", master, 200, { friendlyId: startEarly, winner: "Rabat Raptors" });
+await status("the invited team confirms it", "POST", "/leader/friendlies/confirm", silver, 200, { friendlyId: startEarly, confirm: true });
+check("played", (await req("GET", "/friendlies?teams_like=Rabat%20Raptors")).body.find((f) => f.id === startEarly)?.state === "played");
 
 // win streaks are shown with the player's stats; loss protection with teams
 r = await req("GET", "/players/Tarek_Becker");

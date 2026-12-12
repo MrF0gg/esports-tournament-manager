@@ -1,0 +1,2 @@
+ALTER TABLE "friendly_match" ADD COLUMN "started" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "friendly_match" ADD CONSTRAINT "friendly_started_when_accepted" CHECK (NOT "friendly_match"."started" OR "friendly_match"."status" = 'accepted');

@@ -19,7 +19,7 @@
 --            sp_update_match, sp_lift_ban
 --   Points : sp_apply_match_points (win streak multiplier), loss protection in sp_distribute_prizes,
 --            dispute limit in sp_file_dispute (disputes_left)
---   Friendlies: sp_host_friendly, sp_respond_friendly, sp_cancel_friendly,
+--   Friendlies: sp_host_friendly, sp_respond_friendly, sp_cancel_friendly, sp_start_friendly,
 --            sp_record_friendly_result, sp_confirm_friendly_result
 -- =====================================================================
 
@@ -1755,8 +1755,14 @@ END $$;
 --> statement-breakpoint
 
 -- ---------- friendly matches ----------
--- A leader of a Master-or-higher team hosts a friendly against any other team. No tournament, referee or
--- points: the host records the winner after the match and the invited team confirms it.
+-- A leader of a Master-or-higher team hosts a friendly against any other team. Always played online: no
+-- tournament, venue, referee or points. The host may start it before its time (like Complete round for
+-- organizers); once it has started, or its time has come, the host records the winner and the invited team
+-- confirms it. (The versions that took a venue are dropped.)
+DROP FUNCTION IF EXISTS friendly_problem(varchar, varchar, varchar, timestamp, int, int);
+--> statement-breakpoint
+DROP PROCEDURE IF EXISTS sp_host_friendly(varchar, varchar, varchar, timestamp, int, int);
+--> statement-breakpoint
 
 -- Whether a team has another match or friendly within an hour of p_time. A team's own invitations count;
 -- invitations it received count only once accepted.
@@ -1775,9 +1781,9 @@ END $$;
 --> statement-breakpoint
 
 -- Why a friendly cannot take place as planned, or NULL: both teams need enough players for the game and a
--- free hour, and a venue (other than an online one) must be free.
+-- free hour.
 CREATE OR REPLACE FUNCTION friendly_problem(p_host varchar, p_guest varchar, p_game varchar, p_time timestamp,
-                                            p_venue int, p_except_friendly int) RETURNS text
+                                            p_except_friendly int) RETURNS text
 LANGUAGE plpgsql STABLE AS $$
 DECLARE
   v_size int := (SELECT team_size FROM game WHERE game_name = p_game);
@@ -1794,26 +1800,13 @@ BEGIN
       RETURN format('%s already plays within an hour of that time', v_team);
     END IF;
   END LOOP;
-  IF p_venue IS NOT NULL THEN
-    IF NOT EXISTS (SELECT 1 FROM venue WHERE venue_id = p_venue) THEN
-      RETURN 'There is no such venue';
-    END IF;
-    IF (SELECT country FROM venue WHERE venue_id = p_venue) <> 'Online' AND (
-         EXISTS (SELECT 1 FROM "match" o WHERE o.venue_id = p_venue
-                  AND o.scheduled_time > p_time - interval '1 hour' AND o.scheduled_time < p_time + interval '1 hour')
-         OR EXISTS (SELECT 1 FROM friendly_match f WHERE f.venue_id = p_venue AND f.status = 'accepted'
-                  AND f.friendly_id IS DISTINCT FROM p_except_friendly
-                  AND f.scheduled_time > p_time - interval '1 hour' AND f.scheduled_time < p_time + interval '1 hour')) THEN
-      RETURN format('%s is booked within an hour of that time', (SELECT venue_name FROM venue WHERE venue_id = p_venue));
-    END IF;
-  END IF;
   RETURN NULL;
 END $$;
 --> statement-breakpoint
 
 -- Leader of a Master-or-higher team invites another team (any rank) to a friendly.
 CREATE OR REPLACE PROCEDURE sp_host_friendly(p_leader varchar, p_guest varchar, p_game varchar, p_time timestamp,
-                                             p_venue int, INOUT p_friendly int DEFAULT NULL)
+                                             INOUT p_friendly int DEFAULT NULL)
 LANGUAGE plpgsql AS $$
 DECLARE
   v_host varchar;
@@ -1837,12 +1830,12 @@ BEGIN
   IF p_time <= localtimestamp THEN
     RAISE EXCEPTION 'A friendly must be in the future';
   END IF;
-  v_problem := friendly_problem(v_host, p_guest, p_game, p_time, p_venue, NULL);
+  v_problem := friendly_problem(v_host, p_guest, p_game, p_time, NULL);
   IF v_problem IS NOT NULL THEN
     RAISE EXCEPTION '%', v_problem;
   END IF;
-  INSERT INTO friendly_match (host_team, guest_team, game, scheduled_time, venue_id)
-  VALUES (v_host, p_guest, p_game, p_time, p_venue) RETURNING friendly_id INTO p_friendly;
+  INSERT INTO friendly_match (host_team, guest_team, game, scheduled_time)
+  VALUES (v_host, p_guest, p_game, p_time) RETURNING friendly_id INTO p_friendly;
 END $$;
 --> statement-breakpoint
 
@@ -1865,7 +1858,7 @@ BEGIN
   END IF;
   IF p_accept THEN
     PERFORM 1 FROM team WHERE team_name IN (f.host_team, f.guest_team) ORDER BY team_name FOR UPDATE;
-    v_problem := friendly_problem(f.host_team, f.guest_team, f.game, f.scheduled_time, f.venue_id, f.friendly_id);
+    v_problem := friendly_problem(f.host_team, f.guest_team, f.game, f.scheduled_time, f.friendly_id);
     IF v_problem IS NOT NULL THEN
       RAISE EXCEPTION '%', v_problem;
     END IF;
@@ -1887,10 +1880,30 @@ BEGIN
   IF f.status = 'invited' AND NOT EXISTS (SELECT 1 FROM leader WHERE username = p_leader AND team_name = f.host_team) THEN
     RAISE EXCEPTION 'Decline the invitation instead';
   END IF;
-  IF f.status NOT IN ('invited', 'accepted') OR f.scheduled_time <= localtimestamp THEN
+  IF f.status NOT IN ('invited', 'accepted') OR f.started OR f.scheduled_time <= localtimestamp THEN
     RAISE EXCEPTION 'Only a friendly that has not started can be cancelled';
   END IF;
   UPDATE friendly_match SET status = 'cancelled' WHERE friendly_id = p_friendly;
+END $$;
+--> statement-breakpoint
+
+-- The host's leader starts an accepted friendly before its time, so its result can be recorded now.
+CREATE OR REPLACE PROCEDURE sp_start_friendly(p_leader varchar, p_friendly int)
+LANGUAGE plpgsql AS $$
+DECLARE
+  f record;  -- a friendly_match row (record: the table is created after this file, in migration 0014)
+BEGIN
+  SELECT * INTO f FROM friendly_match WHERE friendly_id = p_friendly FOR UPDATE;
+  IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM leader WHERE username = p_leader AND team_name = f.host_team) THEN
+    RAISE EXCEPTION 'Only the leader of the host team can start the friendly';
+  END IF;
+  IF f.status <> 'accepted' THEN
+    RAISE EXCEPTION 'Only an accepted friendly can be started';
+  END IF;
+  IF f.started OR f.scheduled_time <= localtimestamp THEN
+    RAISE EXCEPTION 'The friendly has already started';
+  END IF;
+  UPDATE friendly_match SET started = TRUE WHERE friendly_id = p_friendly;
 END $$;
 --> statement-breakpoint
 
@@ -1907,8 +1920,8 @@ BEGIN
   IF f.status <> 'accepted' THEN
     RAISE EXCEPTION 'Only an accepted friendly has a result';
   END IF;
-  IF f.scheduled_time > localtimestamp THEN
-    RAISE EXCEPTION 'The friendly has not been played yet';
+  IF NOT f.started AND f.scheduled_time > localtimestamp THEN
+    RAISE EXCEPTION 'The friendly has not started yet';
   END IF;
   IF f.result_status IS NOT NULL THEN
     RAISE EXCEPTION 'The result is already recorded';

@@ -563,7 +563,7 @@ export const disputes = pgTable(
 );
 
 // Friendly match: a leader of a Master-or-higher team invites any other team. No tournament, no points.
-// The host records the winner and the invited team confirms it.
+// Always played online. The host may start it early; the host records the winner and the invited team confirms it.
 export const friendlyMatches = pgTable(
   "friendly_match",
   {
@@ -578,8 +578,8 @@ export const friendlyMatches = pgTable(
       .notNull()
       .references(() => games.gameName, { onUpdate: "cascade" }),
     scheduledTime: timestamp("scheduled_time").notNull(),
-    venueId: integer("venue_id").references(() => venues.venueId, { onUpdate: "cascade" }),
     status: varchar("status", { length: 20 }).default("invited").notNull(),
+    started: boolean("started").default(false).notNull(),
     winner: varchar("winner", { length: 100 }).references(() => teams.teamName, { onUpdate: "cascade" }),
     resultStatus: varchar("result_status", { length: 20 }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -591,5 +591,6 @@ export const friendlyMatches = pgTable(
     check("friendly_winner_valid", sql`${t.winner} IS NULL OR ${t.winner} IN (${t.hostTeam}, ${t.guestTeam})`),
     check("friendly_result_together", sql`(${t.winner} IS NULL) = (${t.resultStatus} IS NULL)`),
     check("friendly_result_when_accepted", sql`${t.winner} IS NULL OR ${t.status} = 'accepted'`),
+    check("friendly_started_when_accepted", sql`NOT ${t.started} OR ${t.status} = 'accepted'`),
   ],
 );

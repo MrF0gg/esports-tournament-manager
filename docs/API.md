@@ -31,7 +31,7 @@ Base address: `http://localhost:4000`. Bodies and responses are JSON.
 | `GET /teams` (list), `/teams/:name`, `/teams/:name/history` | team, `roster`, history |
 | `GET /alliances` (list), `/alliances/:name`, `/alliances/:name/history` | alliance, `teams`, history |
 | `GET /players/:username` | `username, points, rankName, team, isTeamLeader, winStreak, nextWinMultiplier` |
-| `GET /friendlies` (list) | friendly rows `hostTeam, guestTeam, game, scheduledTime, venueName, state, winner, resultStatus`; `teams_like=<team>` finds a team's |
+| `GET /friendlies` (list) | friendly rows `hostTeam, guestTeam, game, scheduledTime, started, state, winner, resultStatus`; `teams_like=<team>` finds a team's |
 | `GET /leaderboards/players`, `/teams`, `/alliances` (list) | `position, name, points, rankName` |
 | `GET /games`, `/venues`, `/sponsors`, `/referees` (list), `/ranks` | lookup rows |
 
@@ -62,11 +62,12 @@ Role `player`; leadership is checked by the server.
 | `DELETE /leader/registrations/:tournamentId` | | withdraws before the start, if no matches are scheduled |
 | `GET /leader/disputes` | | own disputes and outcomes |
 | `POST /leader/disputes` | `matchId, description` | at most 3 per team per tournament; upheld ones are given back (`disputesLeft` on `GET /leader/matches`) |
-| `GET /leader/friendlies` | | `team, rankName, canHost, friendlies[]` with `role, opponent, canRespond, canCancel, canRecord, canConfirm` |
-| `POST /leader/friendlies` | `guest, game, time, venueId?` | host a friendly (Master or higher team); returns the friendly |
+| `GET /leader/friendlies` | | `team, rankName, canHost, friendlies[]` with `role, opponent, canRespond, canCancel, canStart, canRecord, canConfirm` |
+| `POST /leader/friendlies` | `guest, game, time` | host a friendly (Master or higher team; always online); returns the friendly |
 | `POST /leader/friendlies/respond` | `friendlyId, accept` | invited team accepts or declines |
 | `POST /leader/friendlies/cancel` | `friendlyId` | before it starts: the host, or either leader once accepted |
-| `POST /leader/friendlies/result` | `friendlyId, winner` | host records the winner after the start time |
+| `POST /leader/friendlies/start` | `friendlyId` | host starts an accepted friendly before its time |
+| `POST /leader/friendlies/result` | `friendlyId, winner` | host records the winner once started or after the start time |
 | `POST /leader/friendlies/confirm` | `friendlyId, confirm` | invited team confirms, or rejects so the host records it again |
 | `POST /leader/alliances` | `alliance` | creates an alliance |
 | `POST /leader/alliance-requests` | `alliance` | asks to join; one pending request at a time |
@@ -142,7 +143,8 @@ up instead, but only if it really stops a loss (not at 0 points). Protection add
 `pointsChange, protectionEarned, protectionUsed`; teams and alliances show `lossProtection`.
 
 **Friendlies.** A leader of a Master-or-higher team invites any team. Both teams need enough players for the game and
-must be free that hour; a venue other than an online one must be free too. Friendlies give no points. Tournament draws
+must be free that hour. Friendlies are always online and give no points. The host may start an accepted friendly
+before its time (it can no longer be cancelled) and record the winner right away. Tournament draws
 skip hours in which a team has an accepted friendly.
 
 ## Admin
