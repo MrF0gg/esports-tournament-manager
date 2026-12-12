@@ -9,7 +9,7 @@ import { Loading, Notice, StatusPill, TournamentLink, fmtDay, placeLabel, todayI
 
 function MyRegistrationRow({ reg, onChange }: { reg: any; onChange: () => void }) {
   const navigate = useNavigate();
-  const { tournamentId, tournamentName, startDate, name, status, placement, drawn } = reg;
+  const { tournamentId, tournamentName, startDate, name, status, placement, drawn, disputesLeft } = reg;
   // withdrawing is possible until the bracket is drawn or the tournament starts
   const canWithdraw = status !== "rejected" && !drawn && fmtDay(startDate) > todayIso();
 
@@ -20,6 +20,9 @@ function MyRegistrationRow({ reg, onChange }: { reg: any; onChange: () => void }
       <div>{name}</div>
       <div><StatusPill value={status} /></div>
       <div>{placeLabel(placement)}</div>
+      <div>{status === "approved"
+        ? `${disputesLeft} of 3`
+        : <span className="pg-muted">-</span>}</div>
 
       <Modal>
         <Menus.Menu>
@@ -50,13 +53,14 @@ function MyRegistrationTable() {
 
   return (
     <Menus>
-      <Table columns="2fr 1.1fr 1.5fr 1.1fr 1fr 3.2rem">
+      <Table columns="2fr 1.1fr 1.5fr 1.1fr 1fr 1.2fr 3.2rem">
         <Table.Header>
           <div>Tournament</div>
           <div>Starts</div>
           <div>Registered as</div>
           <div>Status</div>
           <div>Placement</div>
+          <div>Disputes left</div>
           <div></div>
         </Table.Header>
         <Table.Body data={regs.data} empty="You have not registered for any tournament yet. Use Register in the list of tournaments."

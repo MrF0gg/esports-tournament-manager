@@ -60,7 +60,8 @@ leaderRouter.get("/leader/join-requests", leader, handle(async (req) => many(`
 leaderRouter.get("/leader/registrations", leader, handle(async (req) => many(`
   SELECT t.tournament_id AS "tournamentId", t.tournament_name AS "tournamentName", t.start_date AS "startDate",
          x.type, x.name, x.status, x.placement,
-         EXISTS (SELECT 1 FROM "match" m WHERE m.tournament_id = t.tournament_id) AS "drawn"
+         EXISTS (SELECT 1 FROM "match" m WHERE m.tournament_id = t.tournament_id) AS "drawn",
+         disputes_left($1, t.tournament_id) AS "disputesLeft"
     FROM (SELECT tournament_id, 'team' AS type, team_name AS name, status, placement
             FROM teams_in_tournament WHERE team_name = $1
           UNION ALL
