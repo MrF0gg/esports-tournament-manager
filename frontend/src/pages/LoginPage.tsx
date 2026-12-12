@@ -56,8 +56,8 @@ export default function LoginPage() {
     <div className="auth-split-layout">
       <div className="auth-split-layout__media">
         <img
-          src="/images/esports-arena.jpg"
-          alt="Esports Tournament Arena"
+          src="/images/arena-finals.webp"
+          alt="A packed esports arena cheering a championship win"
           className="auth-split-layout__image"
         />
         <div className="auth-split-layout__overlay">

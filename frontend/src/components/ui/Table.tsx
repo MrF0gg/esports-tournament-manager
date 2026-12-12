@@ -1,6 +1,7 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 
-// The grid columns are set once on <Table> and shared by the header and every row
+// The grid columns are set once on <Table> and shared by the header and every row.
+// On narrow screens each row is shown as a card: every cell gets its column title as data-label.
 const TableContext = createContext<{ columns: string }>({ columns: "1fr" });
 
 function Table({
@@ -10,9 +11,26 @@ function Table({
   columns: string;
   children: ReactNode;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const table = ref.current;
+    if (!table) return;
+    const label = () => {
+      const titles = [...table.querySelectorAll(":scope > .ui-table__header > *")].map((h) => h.textContent?.trim() ?? "");
+      table.querySelectorAll(":scope > .ui-table__body > .ui-table__row").forEach((row) =>
+        [...row.children].forEach((cell, i) => {
+          if (titles[i]) cell.setAttribute("data-label", titles[i]);
+          else cell.removeAttribute("data-label");
+        }));
+    };
+    label();
+    const watch = new MutationObserver(label);
+    watch.observe(table, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, []);
   return (
     <TableContext.Provider value={{ columns }}>
-      <div className="ui-table" role="table">
+      <div className="ui-table" role="table" ref={ref}>
         {children}
       </div>
     </TableContext.Provider>

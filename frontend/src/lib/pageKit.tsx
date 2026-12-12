@@ -380,7 +380,8 @@ export function Table<T = any>({ rows, columns, empty = "Nothing to show yet.", 
           {rows.map((row, i) => (
             <tr key={rowKey ? rowKey(row, i) : i}>
               {columns.map((c) => (
-                <td key={c.key} className={c.align === "right" ? "pg-right" : undefined}>
+                <td key={c.key} className={c.align === "right" ? "pg-right" : undefined}
+                  data-label={typeof c.title === "string" && c.title ? c.title : undefined}>
                   {c.render ? c.render(row) : ((row as any)[c.key] ?? "-")}
                 </td>
               ))}

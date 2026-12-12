@@ -8,12 +8,12 @@ export interface Segment {
 }
 
 export const chartColors = {
-  win: "#23a55a",
-  loss: "#f23f43",
+  win: "#1fbf8f",
+  loss: "#ef5168",
   accent: "var(--accent-primary)",
   accent2: "var(--accent-secondary)",
   muted: "var(--border-default)",
-  warn: "#f0b232",
+  warn: "#d6a94e",
   violet: "#9b84ee",
 };
 

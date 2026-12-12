@@ -1,69 +1,82 @@
-@import url("https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700;800&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&display=swap");
 
+/* Obsidian & champagne: deep ink surfaces, hairline borders, an indigo-violet accent and champagne gold. */
 [data-theme="light"] {
   color-scheme: light;
 
-  /* Discord-style light palette */
-  --bg-app: #f2f3f5;
+  --bg-app: #f4f5f8;
   --bg-surface: #ffffff;
-  --bg-surface-elevated: #ebedef;
-  --bg-surface-hover: #e3e5e8;
-  --bg-surface-active: rgba(88, 101, 242, 0.12);
-  --bg-header: rgba(255, 255, 255, 0.92);
+  --bg-surface-elevated: #f2f3f7;
+  --bg-surface-hover: #eceef3;
+  --bg-surface-active: rgba(91, 95, 239, 0.09);
+  --bg-header: rgba(250, 250, 252, 0.78);
+  --bg-sidebar: #fbfbfd;
   --bg-slot: #ffffff;
-  --bg-backdrop: rgba(0, 0, 0, 0.55);
+  --bg-backdrop: rgba(12, 14, 20, 0.45);
+  --bg-glow: radial-gradient(1200px 520px at 12% -10%, rgba(91, 95, 239, 0.07), transparent 60%),
+             radial-gradient(900px 480px at 100% 0%, rgba(201, 162, 92, 0.07), transparent 60%);
 
-  --border-subtle: #e3e5e8;
-  --border-default: #d4d7dc;
-  --border-accent: #5865f2;
+  --border-subtle: #e7e9ee;
+  --border-default: #d9dce4;
+  --border-accent: #5b5fef;
+  --hairline-top: rgba(255, 255, 255, 0.9);
 
-  --text-primary: #060607;
-  --text-secondary: #4e5058;
-  --text-muted: #6d6f78;
+  --text-primary: #0d1017;
+  --text-secondary: #464d5c;
+  --text-muted: #6e7585;
 
-  --accent-primary: #5865f2;
-  --accent-secondary: #eb459e;
-  --accent-text: #4752c4; /* links and accent text */
-  --accent-gradient: linear-gradient(135deg, #5865f2 0%, #7983f5 60%, #eb459e 100%);
-  --accent-soft: rgba(88, 101, 242, 0.14);
-  --logo-shadow: 0 2px 10px rgba(88, 101, 242, 0.3);
-  --drawer-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  --accent-primary: #5b5fef;
+  --accent-secondary: #8b5cf6;
+  --accent-gold: #a87c2f;
+  --accent-text: #4a4fd6;
+  --accent-gradient: linear-gradient(135deg, #5b5fef 0%, #7a5cf2 55%, #a855f7 100%);
+  --accent-soft: rgba(91, 95, 239, 0.12);
+  --logo-shadow: 0 6px 18px rgba(91, 95, 239, 0.22);
+  --drawer-shadow: 0 24px 60px -12px rgba(16, 20, 36, 0.22), 0 2px 8px rgba(16, 20, 36, 0.06);
+  --card-shadow: 0 1px 2px rgba(16, 20, 36, 0.04), 0 8px 24px -12px rgba(16, 20, 36, 0.12);
+  --card-shadow-hover: 0 2px 4px rgba(16, 20, 36, 0.05), 0 16px 36px -14px rgba(16, 20, 36, 0.18);
 
-  --scrollbar-thumb: rgba(116, 127, 141, 0.35);
-  --scrollbar-thumb-hover: rgba(116, 127, 141, 0.55);
+  --scrollbar-thumb: rgba(110, 117, 133, 0.28);
+  --scrollbar-thumb-hover: rgba(110, 117, 133, 0.5);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* Discord-style dark palette */
-  --bg-app: #313338;
-  --bg-surface: #2b2d31;
-  --bg-surface-elevated: #383a40;
-  --bg-surface-hover: #404249;
-  --bg-surface-active: rgba(88, 101, 242, 0.22);
-  --bg-header: rgba(49, 51, 56, 0.94);
-  --bg-slot: #2b2d31;
-  --bg-backdrop: rgba(0, 0, 0, 0.7);
+  --bg-app: #0a0c11;
+  --bg-surface: #11141b;
+  --bg-surface-elevated: #171b24;
+  --bg-surface-hover: #1d222d;
+  --bg-surface-active: rgba(124, 131, 255, 0.13);
+  --bg-header: rgba(10, 12, 17, 0.72);
+  --bg-sidebar: #0c0e14;
+  --bg-slot: #11141b;
+  --bg-backdrop: rgba(3, 4, 8, 0.72);
+  --bg-glow: radial-gradient(1200px 560px at 10% -12%, rgba(124, 131, 255, 0.11), transparent 60%),
+             radial-gradient(900px 500px at 100% -5%, rgba(214, 179, 112, 0.06), transparent 60%);
 
-  --border-subtle: #1f2023;
-  --border-default: #4e5058;
-  --border-accent: #5865f2;
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border-default: rgba(255, 255, 255, 0.11);
+  --border-accent: #7c83ff;
+  --hairline-top: rgba(255, 255, 255, 0.045);
 
-  --text-primary: #f2f3f5;
-  --text-secondary: #b5bac1;
-  --text-muted: #949ba4;
+  --text-primary: #eef0f5;
+  --text-secondary: #aab1c0;
+  --text-muted: #7d8496;
 
-  --accent-primary: #5865f2;
-  --accent-secondary: #eb459e;
-  --accent-text: #949cf7; /* links and accent text */
-  --accent-gradient: linear-gradient(135deg, #5865f2 0%, #7983f5 60%, #eb459e 100%);
-  --accent-soft: rgba(88, 101, 242, 0.24);
-  --logo-shadow: 0 2px 12px rgba(88, 101, 242, 0.4);
-  --drawer-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --accent-primary: #6e74ff;
+  --accent-secondary: #a78bfa;
+  --accent-gold: #d6b370;
+  --accent-text: #a5aaff;
+  --accent-gradient: linear-gradient(135deg, #6e74ff 0%, #8a6cff 55%, #b07cff 100%);
+  --accent-soft: rgba(124, 131, 255, 0.2);
+  --logo-shadow: 0 8px 24px rgba(110, 116, 255, 0.28);
+  --drawer-shadow: 0 30px 70px -10px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 12px 32px -16px rgba(0, 0, 0, 0.7);
+  --card-shadow-hover: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 44px -16px rgba(0, 0, 0, 0.85);
 
-  --scrollbar-thumb: #1a1b1e;
-  --scrollbar-thumb-hover: #111214;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.09);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.18);
 }
 
 :root {
@@ -73,9 +86,11 @@
   --header-height: 64px;
 
   /* Transitions & Radii */
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --font-sans: "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Sora", "Inter", "Segoe UI", sans-serif;
   --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
   --transition-base: 220ms cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -93,7 +108,9 @@ body {
   height: 100%;
   background-color: var(--bg-app);
   color: var(--text-primary);
-  font-family: "Noto Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01", "tnum";
+  letter-spacing: -0.006em;
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
@@ -1155,7 +1172,7 @@ button {
    ============================================================================ */
 
 .profile-page {
-  --profile-display: "Noto Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --profile-display: var(--font-display);
 
   width: 100%;
   max-width: 1120px;

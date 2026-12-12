@@ -4,7 +4,7 @@ import { Bars, chartColors, Donut, Wheel, type Segment } from "../../lib/charts"
 import { useData } from "../../lib/pageKit";
 
 /** Colors for charts with many slices (one per team, one per rank...). */
-export const palette = ["#5865f2", "#eb459e", "#23a55a", "#f0b232", "#9b84ee", "#00a8fc", "#f23f43", "#3ba55c", "#faa81a", "#7983f5"];
+export const palette = ["#6e74ff", "#d6b370", "#22c3a6", "#a78bfa", "#f472b6", "#38bdf8", "#ef5168", "#34d399", "#f59e0b", "#818cf8"];
 
 /** How far `points` are between the current rank and the next one. */
 export function rankProgress(ranks: any[], points: number) {
