@@ -107,8 +107,7 @@ leadership. Routes marked *list* accept `_start, _end, _sort, _order, column=val
 |---|---|---|---|
 | 72 | POST | `/admin/admins` | create an admin |
 | 73 | GET | `/admin/users` | all accounts (list) |
-| 74 | PUT | `/admin/users/:username` | change an account's email or password |
-| 75 | DELETE | `/admin/users/:username` | delete an account with no history |
+| 74 | PUT | `/admin/users/:username` | reset an account's password |
 | 76 | POST | `/admin/ban` | ban a player for a period |
 | 77 | GET | `/admin/bans` | bans (list) |
 | 78 | DELETE | `/admin/bans/:username/:start` | lift a ban |

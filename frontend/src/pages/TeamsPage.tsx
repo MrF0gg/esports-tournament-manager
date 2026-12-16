@@ -1,8 +1,8 @@
 // Teams: create, join or leave a team; leaders manage requests and the roster; everyone browses teams
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, refreshStoredUser } from "../lib/apiClient";
 import {
-  AllianceLink, Btn, ConfirmBtn, PlacementCell, Pill, protectionText, TournamentPoints, enc, Field, fmtDay, FormRow, Input, Page, Panel, Select, Show, StatusPill,
+  AllianceLink, Btn, ConfirmBtn, PlacementCell, Pill, PlayerLink, fmtTime, protectionText, TournamentPoints, enc, Field, fmtDay, FormRow, Input, Page, Panel, Select, Show, StatusPill,
   Table, Tabs, TeamLink, TournamentLink, useAction, useData, useMe, useTab, type Me,
 } from "../lib/pageKit";
 import RosterTable from "../components/teams/RosterTable";
@@ -47,13 +47,21 @@ export function TeamHistory({ team }: { team: string }) {
 }
 
 /** Team summary card and roster; leaders get remove / make-leader buttons. */
-export function TeamCard({ team, leaderTools, onChange }: { team: string; leaderTools?: boolean; onChange?: () => void }) {
+export function TeamCard({ team, leaderTools, onChange, version = 0 }: {
+  team: string; leaderTools?: boolean; onChange?: () => void;
+  /** bump to reload the card, e.g. after a join request is accepted */
+  version?: number;
+}) {
   const t = useData<any>(`/teams/${enc(team)}`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (version) t.reload(); }, [version]);
   return (
     <Show from={t}>{(d) => (
       <>
         <div className="pg-grid">
-          <Panel title="Team rank" desc="Team points change with tournament placements.">
+          <Panel title="Team rank" desc={d.status === "disbanded"
+            ? <><Pill tone="bad">Disbanded</Pill> This team was disbanded: its players left. Its history stays.</>
+            : "Team points change with tournament placements."}>
             <RankWheel points={d.points} rankName={d.rankName} />
             <p className="pg-muted"><Pill tone={d.lossProtection > 0 ? "ok" : undefined}>Loss protection: {d.lossProtection}</Pill>{" "}
               {protectionText(d.lossProtection)}</p>
@@ -78,6 +86,71 @@ function JoinRequests({ onChange }: { onChange: () => void }) {
   );
 }
 
+/** Leader: invite players who are not in a team, and see (or withdraw) the invites sent. */
+function TeamInvites() {
+  const act = useAction();
+  const sent = useData<any[]>("/leader/invites");
+  const free = useData<any[]>("/leader/invitable-players");
+  const [player, setPlayer] = useState("");
+  const reload = () => { sent.reload(); free.reload(); setPlayer(""); };
+  return (
+    <Panel title="Invite players" desc="Invite a player who is not in a team. If they accept, they join your team and their other invites are deleted.">
+      {act.banner}
+      <FormRow onSubmit={() => act.run(() => api.post("/leader/invites", { player }), `${player} was invited.`, reload)}>
+        <Field label="Player without a team" wide>
+          <Select placeholder="Choose a player" required value={player} onChange={setPlayer}
+            options={(free.data ?? []).map((p) => ({ value: p.username, label: `${p.username} (${p.rankName}, ${p.points} pts)` }))} />
+        </Field>
+        <Btn type="submit" kind="primary" disabled={act.busy || !player}>Send invite</Btn>
+      </FormRow>
+      <Show from={sent}>{(rows) => (
+        <Table rows={rows} rowKey={(r) => r.username} empty="No invites waiting for an answer." columns={[
+          { key: "username", title: "Invited player", render: (r) => <PlayerLink name={r.username} /> },
+          { key: "rankName", title: "Rank", render: (r) => <Pill>{r.rankName}</Pill> },
+          { key: "points", title: "Points" },
+          { key: "invitedAt", title: "Sent", render: (r) => fmtTime(r.invitedAt) },
+          { key: "cancel", title: "", render: (r) => (
+            <Btn small kind="danger" disabled={act.busy}
+              onClick={() => act.run(() => api.post("/leader/invites/cancel", { player: r.username }), `Invite to ${r.username} withdrawn.`, reload)}>
+              Withdraw
+            </Btn>
+          ) },
+        ]} />
+      )}</Show>
+    </Panel>
+  );
+}
+
+/** Player without a team: invites from teams, to accept or decline. */
+function MyInvites({ onChange }: { onChange: () => void }) {
+  const act = useAction();
+  const invites = useData<any[]>("/player/invites");
+  const answer = (team: string, accept: boolean) => act.run(
+    () => api.post("/player/invites/respond", { team, accept }),
+    accept ? `You joined ${team}.` : `Invite from ${team} declined.`,
+    invites.reload, ...(accept ? [onChange, () => void refreshStoredUser()] : []));
+  return (
+    <Panel title="Invitations" desc="Teams inviting you to join. Accepting one joins that team and deletes your other invites.">
+      {act.banner}
+      <Show from={invites}>{(rows) => (
+        <Table rows={rows} rowKey={(r) => r.team} empty="No team has invited you yet." columns={[
+          { key: "team", title: "Team", render: (r) => <TeamLink name={r.team} /> },
+          { key: "rankName", title: "Rank", render: (r) => <Pill>{r.rankName}</Pill> },
+          { key: "numberOfPlayers", title: "Players" },
+          { key: "leader", title: "Leader", render: (r) => r.leader ? <PlayerLink name={r.leader} /> : "-" },
+          { key: "invitedAt", title: "Sent", render: (r) => fmtTime(r.invitedAt) },
+          { key: "answer", title: "", render: (r) => (
+            <div className="pg-row-actions">
+              <Btn small kind="primary" disabled={act.busy} onClick={() => answer(r.team, true)}>Accept</Btn>
+              <Btn small disabled={act.busy} onClick={() => answer(r.team, false)}>Decline</Btn>
+            </div>
+          ) },
+        ]} />
+      )}</Show>
+    </Panel>
+  );
+}
+
 function NoTeam({ onChange }: { onChange: () => void }) {
   const act = useAction();
   const teams = useData<any[]>("/teams?_end=500&_sort=name");
@@ -85,6 +158,8 @@ function NoTeam({ onChange }: { onChange: () => void }) {
   const [join, setJoin] = useState("");
   const done = () => { onChange(); void refreshStoredUser(); };
   return (
+    <>
+    <MyInvites onChange={onChange} />
     <div className="pg-grid">
       <Panel title="Create a team" desc="You become its leader and accept the players who ask to join.">
         {act.banner}
@@ -103,27 +178,38 @@ function NoTeam({ onChange }: { onChange: () => void }) {
         </FormRow>
       </Panel>
     </div>
+    </>
   );
 }
 
 function MyTeam({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const status = useData<{ team: any }>("/player/team");
   const act = useAction();
+  const [rosterVersion, setRosterVersion] = useState(0);
   const reload = () => { status.reload(); reloadMe(); };
   return (
     <Show from={status}>{({ team }) => {
       if (!team) return <NoTeam onChange={reload} />;
       if (team.status === "pending") return (
-        <Panel title={`Request to join ${team.name}`} desc={`Waiting for ${team.leader} to accept you.`}>
-          {act.banner}
-          <div><Btn kind="danger" disabled={act.busy} onClick={() => act.run(() => api.post("/player/team/leave"), "Request cancelled.", reload)}>Cancel request</Btn></div>
-        </Panel>
+        <>
+          <Panel title={`Request to join ${team.name}`} desc={`Waiting for ${team.leader} to accept you.`}>
+            {act.banner}
+            <div><Btn kind="danger" disabled={act.busy} onClick={() => act.run(() => api.post("/player/team/leave"), "Request cancelled.", reload)}>Cancel request</Btn></div>
+          </Panel>
+          <MyInvites onChange={reload} />
+        </>
       );
       return (
         <>
           <Panel title={<TeamLink name={team.name} />}
             desc={team.isLeader ? "You lead this team." : `You are a member. Led by ${team.leader}.`}
-            actions={!team.isLeader && (
+            actions={team.isLeader ? (
+              <ConfirmBtn kind="danger" disabled={act.busy} title={`Disband ${team.name}?`} confirmLabel="Disband team"
+                question="Every player leaves the team, including you, and it leaves its alliance. Pending registrations are withdrawn and friendlies not played yet are cancelled. The team stays on record as disbanded with its history; it cannot be brought back. Not possible while it is in an unfinished tournament or leads an alliance."
+                onConfirm={() => act.run(() => api.post("/leader/team/disband", {}), `${team.name} was disbanded.`, reload, () => void refreshStoredUser())}>
+                Disband team
+              </ConfirmBtn>
+            ) : (
               <ConfirmBtn kind="danger" disabled={act.busy} title={`Leave ${team.name}?`} confirmLabel="Leave team"
                 question="You leave the team and its upcoming lineups. To come back, you need to ask to join again."
                 onConfirm={() => act.run(() => api.post("/player/team/leave"), `You left ${team.name}.`, reload, () => void refreshStoredUser())}>
@@ -131,10 +217,11 @@ function MyTeam({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
               </ConfirmBtn>
             )}>
             {act.banner}
-            {team.isLeader && <p className="pg-muted">To leave, first make another player the leader.</p>}
+            {team.isLeader && <p className="pg-muted">To leave, first make another player the leader, or disband the team.</p>}
           </Panel>
-          {me.isTeamLeader && <JoinRequests onChange={reload} />}
-          <TeamCard team={team.name} leaderTools={!!me.isTeamLeader} onChange={reload} />
+          {me.isTeamLeader && <JoinRequests onChange={() => { setRosterVersion((v) => v + 1); reload(); }} />}
+          {me.isTeamLeader && <TeamInvites />}
+          <TeamCard team={team.name} leaderTools={!!me.isTeamLeader} onChange={reload} version={rosterVersion} />
           <TeamHistory team={team.name} />
         </>
       );

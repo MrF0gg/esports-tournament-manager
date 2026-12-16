@@ -17,7 +17,7 @@ export default function ModerationPage() {
     <Page title="Moderation & Bans" intro="Manage every account, ban or suspend players who break the rules, and add administrators.">
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === "users" && (
-        <Panel title="All accounts" desc="Players, organizers and administrators. Use the menu on a row to edit, ban or delete.">
+        <Panel title="All accounts" desc="Players, organizers and administrators. Use the menu on a row to reset a password or ban a player.">
           <UserTableOperations />
           <UserTable />
         </Panel>

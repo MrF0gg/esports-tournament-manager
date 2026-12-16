@@ -1,10 +1,12 @@
 // The logged-in user's own account
 import { Router } from "express";
 import { pool } from "database";
-import { accountEmail, passwordStamp } from "../lib/accounts.js";
+import { accountEmail, checkPassword, passwordStamp } from "../lib/accounts.js";
 import { transaction } from "../lib/db.js";
+import { callProcedure } from "../lib/procedure.js";
 import { ApiError, handle } from "../lib/errors.js";
-import { optional, parse, str, username } from "../lib/validate.js";
+import { optional, parse, secret, str, username } from "../lib/validate.js";
+import { checkAttempts, clearFailures, recordFailure } from "../middleware/rateLimit.js";
 import { currentUser, requireAuth, signToken, type AuthUser } from "../middleware/auth.js";
 
 export const profileRouter = Router();
@@ -57,6 +59,10 @@ const update = handle(async (req) => {
   const b = parse({
     username: optional(username), email: optional(accountEmail), organizationName: optional(str(100)),
   }, req.body);
+  // an admin's username and email are fixed
+  if (user.role === "admin" && (b.email !== undefined || (b.username !== undefined && b.username !== user.username))) {
+    throw new ApiError(403, "Admins cannot change their username or email");
+  }
   if (b.organizationName && user.role !== "organizer") {
     throw new ApiError(400, "Only organizers have an organization name");
   }
@@ -90,3 +96,20 @@ const update = handle(async (req) => {
 });
 profileRouter.put("/me", requireAuth(), update);
 profileRouter.patch("/me", requireAuth(), update);
+
+// A player deletes their own account: what a ban does, for good (see sp_delete_account). The current
+// password is required. The account stays as 'deleted' so past results keep the name; it cannot log in again.
+profileRouter.delete("/me", requireAuth("player"), handle(async (req) => {
+  const b = parse({ password: secret }, req.body);
+  const user = currentUser(req);
+  const key = `delete|${user.username}`;
+  checkAttempts(key);
+  const { rows } = await pool.query("SELECT password FROM users WHERE username = $1", [user.username]);
+  if (!(await checkPassword(b.password, rows[0].password))) {
+    recordFailure(key);
+    throw new ApiError(400, "Password is incorrect");
+  }
+  clearFailures(key);
+  const out = await callProcedure("sp_delete_account", [user.username, null]);
+  return { deleted: user.username, removedFromMatches: out.p_removed };
+}));

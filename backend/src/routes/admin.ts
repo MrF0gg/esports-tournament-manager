@@ -40,22 +40,20 @@ adminRouter.delete("/admin/bans/:username/:start", admin, handle(async (req) => 
 adminRouter.get("/admin/users", admin, handle((req, res) => list(req, res, `
   SELECT u.username AS id, u.username, u.email, u.date_created,
          CASE WHEN a.username IS NOT NULL THEN 'admin' WHEN o.username IS NOT NULL THEN 'organizer' ELSE 'player' END AS role,
-         EXISTS (SELECT 1 FROM banned_users b WHERE b.username = u.username AND now() BETWEEN b.start_date AND b.end_date) AS banned
+         EXISTS (SELECT 1 FROM banned_users b WHERE b.username = u.username AND now() BETWEEN b.start_date AND b.end_date) AS banned,
+         EXISTS (SELECT 1 FROM player p WHERE p.username = u.username AND p.status = 'deleted') AS deleted
     FROM users u LEFT JOIN admin a USING (username) LEFT JOIN organizer o USING (username)`,
-  ["username", "email", "role", "banned", "date_created"])));
+  ["username", "email", "role", "banned", "deleted", "date_created"])));
 
+// Admins may only reset a user's password: they cannot change usernames or emails, or delete accounts.
 adminRouter.put("/admin/users/:username", admin, handle(async (req) => {
-  const b = parse({ email: optional(accountEmail), password: optional(password) }, req.body);
-  if (!b.email && !b.password) throw new ApiError(400, "Nothing to change");
+  if (req.body && typeof req.body === "object" && ("email" in req.body || "username" in req.body)) {
+    throw new ApiError(403, "Admins cannot change usernames or emails");
+  }
+  const b = parse({ password }, req.body);
   // a new password also ends the user's open sessions
-  const hash = b.password ? await hashPassword(b.password) : null;
-  return one("UPDATE users SET email = coalesce($2, email), password = coalesce($3, password) WHERE username = $1 RETURNING username, email",
-    [req.params.username, b.email ?? null, hash]);
-}));
-
-adminRouter.delete("/admin/users/:username", admin, handle(async (req) => {
-  if (req.params.username === currentUser(req).username) throw new ApiError(409, "You cannot delete your own account");
-  return one("DELETE FROM users WHERE username = $1 RETURNING username", [req.params.username]);
+  return one("UPDATE users SET password = $2 WHERE username = $1 RETURNING username, email",
+    [req.params.username, await hashPassword(b.password)]);
 }));
 
 // ---------- games, venues, sponsors, referees ----------

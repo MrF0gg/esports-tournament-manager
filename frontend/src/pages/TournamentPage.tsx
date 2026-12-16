@@ -22,7 +22,7 @@ function BrowseTournaments() {
 /** The leader's registrations, with withdraw while still allowed. */
 export function MyRegistrations() {
   return (
-    <Panel title="My registrations" desc="Tournaments your team or alliance asked to enter. You can withdraw until the bracket is drawn. Your team can file 3 disputes in each tournament; an upheld dispute is given back.">
+    <Panel title="My registrations" desc="Tournaments your team or alliance asked to enter. You can withdraw until the bracket is drawn. Your team can dispute one result it lost in each tournament; the dispute is used even if it is upheld.">
       <MyRegistrationTable />
     </Panel>
   );

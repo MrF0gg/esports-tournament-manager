@@ -62,8 +62,7 @@ SELECT count(DISTINCT tp.tournament_id) AS tournaments_with_prizes,
 CREATE VIEW rpt_m6_matches_per_tournament_stats AS
 SELECT count(DISTINCT t.tournament_id) AS tournaments,
        count(m.match_id) AS total_matches,
-       round(count(m.match_id)::numeric / NULLIF(count(DISTINCT t.tournament_id), 0), 2) AS avg_matches,
-       min(m.scheduled_time) AS first_match, max(m.scheduled_time) AS last_match
+       round(count(m.match_id)::numeric / NULLIF(count(DISTINCT t.tournament_id), 0), 2) AS avg_matches
   FROM tournament t
   LEFT JOIN "match" m USING (tournament_id);
 --> statement-breakpoint

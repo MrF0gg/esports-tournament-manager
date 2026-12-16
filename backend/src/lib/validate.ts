@@ -17,7 +17,9 @@ export const str = (max = 255, min = 1): Rule<string> => (v) => {
 
 export const username: Rule<string> = (v) => {
   const s = str(50, 3)(v);
-  return /^[A-Za-z0-9_.-]+$/.test(s) ? s : fail("may only contain letters, digits, _ . and -");
+  if (!/^[A-Za-z0-9_.-]+$/.test(s)) return fail("may only contain letters, digits, _ . and -");
+  // deleted accounts are renamed Deleted_Account_<n>
+  return /^deleted_account_/i.test(s) ? fail("may not start with Deleted_Account_ (kept for deleted accounts)") : s;
 };
 
 export const email: Rule<string> = (v) => {

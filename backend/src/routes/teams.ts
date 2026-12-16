@@ -9,7 +9,7 @@ export const teamRouter = Router();
 // only accepted members and alliance memberships are shown
 const teams = `
   SELECT t.team_name AS "id", t.team_name AS "name", t.founding_date AS "foundingDate", t.points,
-         r.rank_name AS "rankName", l.username AS "leader", t.loss_protection AS "lossProtection",
+         r.rank_name AS "rankName", l.username AS "leader", t.loss_protection AS "lossProtection", t.status,
          CASE WHEN t.alliance_status = 'accepted' THEN t.alliance_name END AS "allianceName",
          (SELECT count(*) FROM member m WHERE m.team_name = t.team_name AND m.status = 'accepted')::int
            + (l.username IS NOT NULL)::int AS "numberOfPlayers"
@@ -17,7 +17,8 @@ const teams = `
     JOIN rank r ON r.rank_id = t.rank
     LEFT JOIN leader l ON l.team_name = t.team_name`;
 
-teamRouter.get("/teams", handle((req, res) => list(req, res, teams,
+// disbanded teams leave the list (their own page and history stay)
+teamRouter.get("/teams", handle((req, res) => list(req, res, `${teams} WHERE t.status = 'active'`,
   ["name", "foundingDate", "points", "rankName", "leader", "allianceName", "numberOfPlayers", "lossProtection"])));
 
 const find = (name: string) => one(`SELECT * FROM (${teams}) AS t WHERE "name" = $1`, [name], "Team not found");

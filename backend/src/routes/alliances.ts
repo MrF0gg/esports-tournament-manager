@@ -9,14 +9,15 @@ export const allianceRouter = Router();
 const alliances = `
   SELECT a.alliance_name AS "id", a.alliance_name AS "name", a.founding_date AS "foundingDate", a.points,
          r.rank_name AS "rankName", a.leading_team AS "leadingTeam", l.username AS "leader",
-         a.loss_protection AS "lossProtection",
+         a.loss_protection AS "lossProtection", a.status,
          (SELECT count(*) FROM team t WHERE t.alliance_name = a.alliance_name AND t.alliance_status = 'accepted')::int
            AS "numberOfTeams"
     FROM alliance a
     JOIN rank r ON r.rank_id = a.rank
     LEFT JOIN leader l ON l.team_name = a.leading_team`;
 
-allianceRouter.get("/alliances", handle((req, res) => list(req, res, alliances,
+// disbanded alliances leave the list (their own page and history stay)
+allianceRouter.get("/alliances", handle((req, res) => list(req, res, `${alliances} WHERE a.status = 'active'`,
   ["name", "foundingDate", "points", "rankName", "leadingTeam", "leader", "numberOfTeams", "lossProtection"])));
 
 const find = (name: string) => one(`SELECT * FROM (${alliances}) AS a WHERE "name" = $1`, [name], "Alliance not found");

@@ -27,6 +27,12 @@ post("/leader/alliance-requests/decision", "sp_decide_alliance_request", { team:
 post("/leader/alliance-teams/remove", "sp_remove_from_alliance", { team: str(100) });
 post("/leader/alliance-lead", "sp_transfer_alliance_lead", { team: str(100) });
 post("/leader/alliance-matches/team", "sp_choose_alliance_team", { matchId: int(), team: str(100) });
+// the team or alliance stays on record with status 'disbanded'; its players / teams are released
+post("/leader/team/disband", "sp_disband_team", {});
+// invites: the team asks a player without a team to join it
+post("/leader/invites", "sp_invite_player", { player: str(50) });
+post("/leader/invites/cancel", "sp_cancel_invite", { player: str(50) });
+post("/leader/alliance/disband", "sp_disband_alliance", {});
 
 // upcoming matches where the leader's team lacks players (for example after a ban)
 leaderRouter.get("/leader/short-lineups", leader, handle((req) => many(`
@@ -110,7 +116,7 @@ leaderRouter.get("/leader/disputes", leader, handle((req) => many(`
   SELECT d.match_id AS "matchId", m.match_name AS "matchName", t.tournament_name AS "tournamentName",
          d.date, d.status, d.description
     FROM dispute d JOIN "match" m ON m.match_id = d.match_id JOIN tournament t ON t.tournament_id = m.tournament_id
-   WHERE d.leader_name = $1 ORDER BY d.date DESC`, [currentUser(req).username])));
+   WHERE d.team_name = (SELECT team_name FROM leader WHERE username = $1) ORDER BY d.date DESC`, [currentUser(req).username])));
 
 // the team's matches with its own lineup
 leaderRouter.get("/leader/matches", leader, handle(async (req, res) => list(req, res, `
@@ -121,9 +127,9 @@ leaderRouter.get("/leader/matches", leader, handle(async (req, res) => list(req,
                   UNION ALL SELECT username FROM member WHERE team_name = $1 AND status = 'accepted')
                 ORDER BY 1) AS "lineup",
          disputes_left($1, x."tournamentId") AS "disputesLeft",
-         -- a result can be disputed until a later round is played or the prizes are distributed, and only
-         -- while the team has disputes left in the tournament (3, upheld ones given back)
-         (x.winner IS NOT NULL AND disputes_left($1, x."tournamentId") > 0
+         -- a lost result can be disputed until a later round is played or the prizes are distributed, and
+         -- only while the team has not used its one dispute in the tournament (upheld or not)
+         (x.winner IS NOT NULL AND x.winner <> $1 AND disputes_left($1, x."tournamentId") > 0
           AND NOT EXISTS (SELECT 1 FROM "match" later JOIN teams_in_match lt ON lt.match_id = later.match_id
                            WHERE later.tournament_id = x."tournamentId" AND later.round > x.round AND lt.winner IS NOT NULL)
           AND NOT EXISTS (SELECT 1 FROM prizes_in_tournament pt
@@ -154,3 +160,17 @@ leaderRouter.get("/leader/alliance-matches", leader, handle(async (req) => many(
    WHERE x."status" = 'upcoming'
    ORDER BY x."scheduledTime", x."id"`,
   [await ledAlliance(currentUser(req).username)])));
+
+// invites the team has sent and not had answered yet
+leaderRouter.get("/leader/invites", leader, handle(async (req) => many(`
+  SELECT i.username, p.points, r.rank_name AS "rankName", i.created_at AS "invitedAt"
+    FROM invite i JOIN player p USING (username) JOIN rank r ON r.rank_id = p.rank
+   WHERE i.team_name = $1 ORDER BY i.created_at DESC`, [await ledTeam(currentUser(req).username)])));
+
+// players the team can invite: active, not in a team, not invited by this team yet
+leaderRouter.get("/leader/invitable-players", leader, handle(async (req) => many(`
+  SELECT p.username, p.points, r.rank_name AS "rankName"
+    FROM player p JOIN rank r ON r.rank_id = p.rank JOIN member m USING (username)
+   WHERE p.status = 'active' AND m.status IS DISTINCT FROM 'accepted'
+     AND NOT EXISTS (SELECT 1 FROM invite i WHERE i.username = p.username AND i.team_name = $1)
+   ORDER BY p.points DESC, p.username`, [await ledTeam(currentUser(req).username)])));

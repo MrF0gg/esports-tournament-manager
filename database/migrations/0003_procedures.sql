@@ -11,10 +11,11 @@
 --            sp_build_round, sp_start_if_full, sp_advance_bracket, sp_close_registrations,
 --            sp_complete_round, sp_start_tournament, sp_correct_result, sp_flip_result
 --   Simple : sp_change_password, sp_create_admin, sp_request_join_team,
---            sp_decide_join_request, sp_decide_registration, sp_file_dispute
+--            sp_decide_join_request, sp_invite_player, sp_cancel_invite, sp_respond_invite,
+--            sp_decide_registration, sp_file_dispute
 --   Complex: sp_create_team, sp_create_alliance, sp_register_tournament,
 --            sp_create_tournament, sp_record_match_result, sp_resolve_dispute,
---            sp_ban_user, sp_distribute_prizes
+--            sp_ban_user, sp_delete_account, sp_distribute_prizes
 --   Changes: sp_withdraw_registration, sp_update_tournament, sp_cancel_tournament,
 --            sp_update_match, sp_lift_ban
 --   Points : sp_apply_match_points (win streak multiplier), loss protection in sp_distribute_prizes,
@@ -82,6 +83,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM team WHERE team_name = p_team) THEN
     RAISE EXCEPTION 'Team % does not exist', p_team;
   END IF;
+  IF EXISTS (SELECT 1 FROM team WHERE team_name = p_team AND status = 'disbanded') THEN
+    RAISE EXCEPTION 'Team % was disbanded', p_team;
+  END IF;
   -- one request at a time: the player cancels it before asking another team
   IF EXISTS (SELECT 1 FROM member WHERE username = p_player AND status = 'pending') THEN
     RAISE EXCEPTION 'You already asked to join %; cancel that request first',
@@ -108,6 +112,70 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'No pending request from % for a team led by %', p_player, p_leader;
   END IF;
+  -- the player is in a team now: every invite they had is gone
+  IF p_approve THEN
+    DELETE FROM invite WHERE username = p_player;
+  END IF;
+END $$;
+--> statement-breakpoint
+
+-- ---------- invites (Team Invites Player) ----------
+
+-- Team leader invites a player who is not in a team (a player with a pending join request elsewhere counts as
+-- not in a team). One invite per team and player.
+CREATE OR REPLACE PROCEDURE sp_invite_player(p_leader varchar, p_player varchar)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_team varchar := (SELECT l.team_name FROM leader l JOIN team t USING (team_name)
+                      WHERE l.username = p_leader AND t.status = 'active');
+BEGIN
+  IF v_team IS NULL THEN
+    RAISE EXCEPTION 'Only a team leader can invite players';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM player WHERE username = p_player AND status = 'active') THEN
+    RAISE EXCEPTION '% is not an active player', p_player;
+  END IF;
+  IF EXISTS (SELECT 1 FROM leader WHERE username = p_player)
+     OR EXISTS (SELECT 1 FROM member WHERE username = p_player AND status = 'accepted') THEN
+    RAISE EXCEPTION '% is already in a team', p_player;
+  END IF;
+  IF EXISTS (SELECT 1 FROM invite WHERE team_name = v_team AND username = p_player) THEN
+    RAISE EXCEPTION '% was already invited to %', p_player, v_team;
+  END IF;
+  INSERT INTO invite (team_name, username) VALUES (v_team, p_player);
+END $$;
+--> statement-breakpoint
+
+-- Team leader withdraws an invite their team sent
+CREATE OR REPLACE PROCEDURE sp_cancel_invite(p_leader varchar, p_player varchar)
+LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM invite i USING leader l
+   WHERE l.username = p_leader AND i.team_name = l.team_name AND i.username = p_player;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Your team has not invited %', p_player;
+  END IF;
+END $$;
+--> statement-breakpoint
+
+-- Player accepts or declines an invite. Accepting joins the team (a pending join request elsewhere is replaced)
+-- and deletes every invite the player had; declining deletes that invite.
+CREATE OR REPLACE PROCEDURE sp_respond_invite(p_player varchar, p_team varchar, p_accept boolean)
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM invite WHERE team_name = p_team AND username = p_player) THEN
+    RAISE EXCEPTION 'No invite from % for %', p_team, p_player;
+  END IF;
+  IF NOT p_accept THEN
+    DELETE FROM invite WHERE team_name = p_team AND username = p_player;
+    RETURN;
+  END IF;
+  UPDATE member SET team_name = p_team, status = 'accepted'
+   WHERE username = p_player AND status IS DISTINCT FROM 'accepted';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '% is already in a team', p_player;
+  END IF;
+  DELETE FROM invite WHERE username = p_player;
 END $$;
 --> statement-breakpoint
 
@@ -158,17 +226,20 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- Disputes a team can still file in a tournament: 3, minus the ones not upheld (an upheld dispute is given
--- back). Disputes belong to the team through its leader (they follow a change of leader).
+-- Disputes a team can still file in a tournament: 1, used by any dispute it filed there, even an upheld one.
+-- Each dispute records its team, so the count stays with the team when its leader changes.
+-- (plpgsql, so that on a new database it can be created before migration 0018 adds dispute.team_name)
 CREATE OR REPLACE FUNCTION disputes_left(p_team varchar, p_tournament int) RETURNS int
-LANGUAGE sql STABLE AS $$
-  SELECT greatest(3 - count(*), 0)::int
-    FROM dispute d JOIN "match" m USING (match_id) JOIN leader l ON l.username = d.leader_name
-   WHERE l.team_name = p_team AND m.tournament_id = p_tournament AND d.status <> 'upheld'
-$$;
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN (SELECT greatest(1 - count(*), 0)::int
+            FROM dispute d JOIN "match" m USING (match_id)
+           WHERE d.team_name = p_team AND m.tournament_id = p_tournament);
+END $$;
 --> statement-breakpoint
 
--- Leader disputes the result of a match their team played (at most 3 open or rejected per tournament)
+-- Leader disputes the result of a match their team lost: one dispute per team per tournament, whatever
+-- the organizer decides.
 CREATE OR REPLACE PROCEDURE sp_file_dispute(p_leader varchar, p_match int, p_description text)
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -178,6 +249,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM leader l JOIN teams_in_match tm ON l.team_name IN (tm.team1, tm.team2)
                   WHERE l.username = p_leader AND tm.match_id = p_match AND tm.winner IS NOT NULL) THEN
     RAISE EXCEPTION 'Only a leader of a team in a finished match can dispute it';
+  END IF;
+  IF EXISTS (SELECT 1 FROM teams_in_match WHERE match_id = p_match AND winner = v_team) THEN
+    RAISE EXCEPTION '% won %; only the losing team can dispute the result', v_team, match_label(p_match);
   END IF;
   IF EXISTS (SELECT 1 FROM "match" m JOIN prizes_in_tournament pt USING (tournament_id)
               WHERE m.match_id = p_match AND pt.status = 'distributed') THEN
@@ -193,10 +267,13 @@ BEGIN
   IF coalesce(btrim(p_description), '') = '' THEN
     RAISE EXCEPTION 'A description is required';
   END IF;
-  IF disputes_left(v_team, v_tournament) = 0 THEN
-    RAISE EXCEPTION '% has used its 3 disputes in % (an upheld dispute is given back)', v_team, tournament_label(v_tournament);
+  IF EXISTS (SELECT 1 FROM dispute WHERE team_name = v_team AND match_id = p_match) THEN
+    RAISE EXCEPTION '% has already disputed %', v_team, match_label(p_match);
   END IF;
-  INSERT INTO dispute (leader_name, match_id, description) VALUES (p_leader, p_match, p_description);
+  IF disputes_left(v_team, v_tournament) = 0 THEN
+    RAISE EXCEPTION '% has already used its dispute in %', v_team, tournament_label(v_tournament);
+  END IF;
+  INSERT INTO dispute (leader_name, team_name, match_id, description) VALUES (p_leader, v_team, p_match, p_description);
 END $$;
 --> statement-breakpoint
 
@@ -210,6 +287,7 @@ BEGIN
   END IF;
   INSERT INTO team (team_name, founding_date) VALUES (p_team, current_date);
   INSERT INTO leader (username, team_name) VALUES (p_player, p_team);
+  DELETE FROM invite WHERE username = p_player;  -- they lead a team now
 END $$;
 --> statement-breakpoint
 
@@ -609,6 +687,8 @@ END $$;
 -- Organizer keeps the result (reject) or overturns it (uphold), moving the points to the other side
 CREATE OR REPLACE PROCEDURE sp_resolve_dispute(p_organizer varchar, p_leader varchar, p_match int, p_uphold boolean)
 LANGUAGE plpgsql AS $$
+DECLARE
+  v_tournament int := (SELECT tournament_id FROM "match" WHERE match_id = p_match);
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM "match" m JOIN tournament t USING (tournament_id)
                   WHERE m.match_id = p_match AND t.organizer_name = p_organizer) THEN
@@ -620,11 +700,13 @@ BEGIN
     RAISE EXCEPTION 'No pending dispute by % about %', p_leader, match_label(p_match);
   END IF;
   IF NOT p_uphold THEN
+    -- the last dispute decided lets the next round be drawn
+    CALL sp_advance_bracket(v_tournament);
     RETURN;
   END IF;
-  CALL sp_flip_result(p_match);
-  -- the other leader's dispute about the same result is now settled too
+  -- the other leader's dispute about the same result is settled too (first, so the next round can be drawn)
   UPDATE dispute SET status = 'rejected' WHERE match_id = p_match AND status = 'pending';
+  CALL sp_flip_result(p_match);
 END $$;
 --> statement-breakpoint
 
@@ -727,6 +809,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM player WHERE username = p_username) THEN
     RAISE EXCEPTION '% is not a player', p_username;
   END IF;
+  IF EXISTS (SELECT 1 FROM player WHERE username = p_username AND status = 'deleted') THEN
+    RAISE EXCEPTION '% deleted their account', p_username;
+  END IF;
   INSERT INTO banned_users (username, start_date, end_date, admin_name)
   VALUES (p_username, p_start, p_end, p_admin);
   UPDATE users SET banned = TRUE WHERE username = p_username;
@@ -740,6 +825,68 @@ BEGIN
      AND NOT m.completed
      AND NOT EXISTS (SELECT 1 FROM teams_in_match tm WHERE tm.match_id = m.match_id AND tm.winner IS NOT NULL);
   GET DIAGNOSTICS p_removed = ROW_COUNT;
+END $$;
+--> statement-breakpoint
+
+-- Player: "Delete my account"
+-- Touches: player, users, member, players_in_match, match, teams_in_match.
+-- Runs what a ban runs, for good: the player leaves every match not played yet (allowed at any time,
+-- even mid-tournament). They also leave their team or drop their join request. The account is kept with
+-- status 'deleted' and renamed Deleted_Account_<n>, so past results keep a row for it while its username and
+-- email are free for a new account; it can no longer log in.
+-- A team left with no one in a match gets its lineup picked again; otherwise the leader completes it.
+-- Returns how many lineup spots were removed.
+CREATE OR REPLACE PROCEDURE sp_delete_account(p_username varchar, INOUT p_removed int DEFAULT 0)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_team varchar;
+  v_matches int[];
+  v_match int;
+  v_new varchar;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM player WHERE username = p_username AND status = 'active') THEN
+    RAISE EXCEPTION '% is not an active player', p_username;
+  END IF;
+  IF EXISTS (SELECT 1 FROM leader WHERE username = p_username) THEN
+    RAISE EXCEPTION 'You lead a team: make another player its leader before deleting your account';
+  END IF;
+  SELECT team_name INTO v_team FROM member WHERE username = p_username AND status = 'accepted';
+
+  -- as sp_ban_user does, with a ban that never ends
+  WITH gone AS (
+    DELETE FROM players_in_match pm
+     USING "match" m
+     WHERE pm.match_id = m.match_id
+       AND pm.username = p_username
+       AND m.scheduled_time > localtimestamp - interval '1 hour'   -- a match lasts one hour
+       AND NOT m.completed
+       AND NOT EXISTS (SELECT 1 FROM teams_in_match tm WHERE tm.match_id = m.match_id AND tm.winner IS NOT NULL)
+    RETURNING pm.match_id)
+  SELECT array_agg(match_id) INTO v_matches FROM gone;
+  p_removed := coalesce(cardinality(v_matches), 0);
+
+  -- leave the team (or drop a pending request); only this account may skip the "team is busy" rule
+  PERFORM set_config('app.deleting_account', p_username, true);
+  UPDATE member SET team_name = NULL, status = NULL WHERE username = p_username AND team_name IS NOT NULL;
+  PERFORM set_config('app.deleting_account', '', true);
+
+  IF v_team IS NOT NULL THEN
+    FOREACH v_match IN ARRAY coalesce(v_matches, '{}') LOOP
+      CALL sp_auto_lineup(v_match, v_team);
+    END LOOP;
+  END IF;
+
+  DELETE FROM invite WHERE username = p_username;
+  UPDATE player SET status = 'deleted' WHERE username = p_username;
+  -- free the username and email for a new sign-up. The new name reaches every table (past lineups, disputes,
+  -- bans) through ON UPDATE CASCADE; the flag lets the lineup rules accept the rename of a player no longer in a team.
+  LOOP
+    v_new := 'Deleted_Account_' || nextval('deleted_account_seq');
+    EXIT WHEN NOT EXISTS (SELECT 1 FROM users WHERE lower(username) = lower(v_new));
+  END LOOP;
+  PERFORM set_config('app.deleting_account', p_username, true);
+  UPDATE users SET username = v_new, email = 'deleted.' || lower(v_new) || '@deleted.invalid' WHERE username = p_username;
+  PERFORM set_config('app.deleting_account', '', true);
 END $$;
 --> statement-breakpoint
 
@@ -894,6 +1041,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM alliance WHERE alliance_name = p_alliance) THEN
     RAISE EXCEPTION 'Alliance % does not exist', p_alliance;
   END IF;
+  IF EXISTS (SELECT 1 FROM alliance WHERE alliance_name = p_alliance AND status = 'disbanded') THEN
+    RAISE EXCEPTION 'Alliance % was disbanded', p_alliance;
+  END IF;
   -- one request at a time: the team cancels it before asking another alliance
   IF EXISTS (SELECT 1 FROM leader l JOIN team t USING (team_name)
               WHERE l.username = p_leader AND t.alliance_status = 'pending') THEN
@@ -963,6 +1113,67 @@ BEGIN
     RAISE EXCEPTION '% is not another team of %', p_team, v_alliance;
   END IF;
   UPDATE alliance SET leading_team = p_team WHERE alliance_name = v_alliance;
+END $$;
+--> statement-breakpoint
+
+-- ---------- disbanding ----------
+
+-- Team leader disbands their team. Allowed once the team (and its alliance) is in no unfinished tournament,
+-- the same rule as for a member leaving; a team leading an alliance hands the lead over (or disbands the
+-- alliance) first. Pending registrations are withdrawn and friendlies not played yet are cancelled. Every
+-- player leaves (the leader becomes a player without a team), join requests are dropped and the team leaves
+-- its alliance (or drops its request). The team stays, with status 'disbanded', so its history is kept.
+CREATE OR REPLACE PROCEDURE sp_disband_team(p_leader varchar)
+LANGUAGE plpgsql AS $$
+DECLARE
+  t team%ROWTYPE;
+BEGIN
+  SELECT team.* INTO t FROM leader l JOIN team USING (team_name) WHERE l.username = p_leader FOR UPDATE OF team;
+  IF t.team_name IS NULL THEN
+    RAISE EXCEPTION 'Only a team leader can disband their team';
+  END IF;
+  IF EXISTS (SELECT 1 FROM alliance WHERE leading_team = t.team_name) THEN
+    RAISE EXCEPTION '% leads %: hand the alliance lead to another team or disband the alliance first',
+      t.team_name, (SELECT alliance_name FROM alliance WHERE leading_team = t.team_name);
+  END IF;
+  IF EXISTS (SELECT 1 FROM teams_in_tournament WHERE team_name = t.team_name AND status = 'approved'
+                AND tournament_unfinished(tournament_id))
+     OR (t.alliance_status = 'accepted' AND alliance_is_busy(t.alliance_name)) THEN
+    RAISE EXCEPTION '% is in an unfinished tournament; it can be disbanded once that is over', t.team_name;
+  END IF;
+
+  DELETE FROM teams_in_tournament WHERE team_name = t.team_name AND status = 'pending' AND tournament_unfinished(tournament_id);
+  UPDATE friendly_match SET status = 'cancelled', started = FALSE
+   WHERE t.team_name IN (host_team, guest_team) AND winner IS NULL AND status IN ('invited', 'accepted');
+
+  UPDATE member SET team_name = NULL, status = NULL WHERE team_name = t.team_name;
+  DELETE FROM invite WHERE team_name = t.team_name;
+  DELETE FROM leader WHERE username = p_leader;
+  INSERT INTO member (username) VALUES (p_leader);
+  UPDATE team SET status = 'disbanded', alliance_name = NULL, alliance_status = NULL WHERE team_name = t.team_name;
+END $$;
+--> statement-breakpoint
+
+-- Alliance leader (the leader of its leading team) disbands the alliance, once it is in no unfinished
+-- tournament. Pending registrations are withdrawn, every team leaves (pending requests are dropped) and the
+-- alliance stays, with status 'disbanded' and no leading team, so its history is kept.
+CREATE OR REPLACE PROCEDURE sp_disband_alliance(p_leader varchar)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_alliance varchar;
+BEGIN
+  SELECT a.alliance_name INTO v_alliance FROM alliance a JOIN leader l ON l.team_name = a.leading_team
+   WHERE l.username = p_leader FOR UPDATE OF a;
+  IF v_alliance IS NULL THEN
+    RAISE EXCEPTION 'Only an alliance leader can disband their alliance';
+  END IF;
+  IF alliance_is_busy(v_alliance) THEN
+    RAISE EXCEPTION '% is in an unfinished tournament; it can be disbanded once that is over', v_alliance;
+  END IF;
+
+  DELETE FROM alliances_in_tournament WHERE alliance_name = v_alliance AND status = 'pending' AND tournament_unfinished(tournament_id);
+  UPDATE team SET alliance_name = NULL, alliance_status = NULL WHERE alliance_name = v_alliance;
+  UPDATE alliance SET status = 'disbanded', leading_team = NULL WHERE alliance_name = v_alliance;
 END $$;
 --> statement-breakpoint
 
@@ -1464,7 +1675,8 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- Draws the following round once every match of the latest one has a result.
+-- Draws the following round once every match of the latest one has a result and no dispute in the
+-- tournament is waiting for the organizer (deciding the last one draws it).
 CREATE OR REPLACE PROCEDURE sp_advance_bracket(p_tournament int)
 LANGUAGE plpgsql AS $$
 DECLARE v_round int; v_stages int;
@@ -1472,7 +1684,9 @@ BEGIN
   SELECT number_of_stages INTO v_stages FROM tournament WHERE tournament_id = p_tournament FOR UPDATE;
   SELECT max(round) INTO v_round FROM "match" WHERE tournament_id = p_tournament;
   IF v_round < v_stages AND NOT EXISTS (SELECT 1 FROM "match" m JOIN teams_in_match tm USING (match_id)
-       WHERE m.tournament_id = p_tournament AND m.round = v_round AND tm.winner IS NULL) THEN
+       WHERE m.tournament_id = p_tournament AND m.round = v_round AND tm.winner IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM dispute d JOIN "match" m USING (match_id)
+                      WHERE m.tournament_id = p_tournament AND d.status = 'pending') THEN
     CALL sp_build_round(p_tournament);
   END IF;
 END $$;
@@ -1492,6 +1706,10 @@ BEGIN
   SELECT max(round) INTO v_round FROM "match" WHERE tournament_id = p_tournament;
   IF v_round IS NULL THEN
     RAISE EXCEPTION 'No matches have been drawn yet';
+  END IF;
+  IF EXISTS (SELECT 1 FROM dispute d JOIN "match" m USING (match_id)
+              WHERE m.tournament_id = p_tournament AND d.status = 'pending') THEN
+    RAISE EXCEPTION 'Decide the pending disputes of % first', tournament_label(p_tournament);
   END IF;
   SELECT string_agg(m.match_name, ', ' ORDER BY m.match_name) INTO v_short
     FROM "match" m JOIN teams_in_match tm USING (match_id) JOIN game g ON g.game_name = m.game
@@ -1804,6 +2022,104 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
+-- ---------- friendly lineups ----------
+-- Players of a team's friendly lineup who can play: still in the team and not banned at the friendly's time.
+CREATE OR REPLACE FUNCTION friendly_lineup_count(p_friendly int, p_team varchar) RETURNS int
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN (SELECT count(*) FROM players_in_friendly pf JOIN friendly_match f USING (friendly_id)
+           WHERE pf.friendly_id = p_friendly AND pf.team_name = p_team
+             AND pf.username IN (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
+                                 UNION ALL SELECT username FROM leader WHERE team_name = p_team)
+             AND NOT EXISTS (SELECT 1 FROM banned_users b WHERE b.username = pf.username
+                               AND f.scheduled_time BETWEEN b.start_date AND b.end_date))::int;
+END $$;
+--> statement-breakpoint
+
+-- Why a friendly cannot be played yet because of its lineups, or NULL: both need the game's number of players.
+CREATE OR REPLACE FUNCTION friendly_lineup_problem(p_friendly int) RETURNS text
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  f record;
+  v_size int;
+  v_team varchar;
+BEGIN
+  SELECT * INTO f FROM friendly_match WHERE friendly_id = p_friendly;
+  v_size := (SELECT team_size FROM game WHERE game_name = f.game);
+  FOREACH v_team IN ARRAY ARRAY[f.host_team, f.guest_team] LOOP
+    IF friendly_lineup_count(p_friendly, v_team) < v_size THEN
+      RETURN format('The lineup of %s has %s of the %s players %s needs', v_team,
+                    friendly_lineup_count(p_friendly, v_team), v_size, f.game);
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END $$;
+--> statement-breakpoint
+
+-- A team's lineup for a friendly, picked for it: its best players (most points first) who are not banned at
+-- the friendly's time. A team that already has a lineup keeps it.
+CREATE OR REPLACE PROCEDURE sp_auto_friendly_lineup(p_friendly int, p_team varchar)
+LANGUAGE plpgsql AS $$
+DECLARE
+  f record;
+BEGIN
+  SELECT * INTO f FROM friendly_match WHERE friendly_id = p_friendly;
+  IF EXISTS (SELECT 1 FROM players_in_friendly WHERE friendly_id = p_friendly AND team_name = p_team) THEN
+    RETURN;
+  END IF;
+  INSERT INTO players_in_friendly (friendly_id, username, team_name)
+  SELECT p_friendly, x.username, p_team
+    FROM (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
+          UNION ALL SELECT username FROM leader WHERE team_name = p_team) x
+    JOIN player p USING (username)
+   WHERE NOT EXISTS (SELECT 1 FROM banned_users b WHERE b.username = x.username
+                       AND f.scheduled_time BETWEEN b.start_date AND b.end_date)
+   ORDER BY p.points DESC, x.username
+   LIMIT (SELECT team_size FROM game WHERE game_name = f.game);
+END $$;
+--> statement-breakpoint
+
+-- A leader sets (or replaces) their team's lineup for a friendly, until its result is recorded. The host can
+-- do it from the invitation on; the invited team once it has accepted.
+CREATE OR REPLACE PROCEDURE sp_set_friendly_lineup(p_leader varchar, p_friendly int, p_players varchar[])
+LANGUAGE plpgsql AS $$
+DECLARE
+  f record;  -- a friendly_match row
+  v_team varchar;
+  v_size int;
+BEGIN
+  SELECT * INTO f FROM friendly_match WHERE friendly_id = p_friendly FOR UPDATE;
+  SELECT team_name INTO v_team FROM leader
+   WHERE username = p_leader AND team_name IN (f.host_team, f.guest_team);
+  IF v_team IS NULL THEN
+    RAISE EXCEPTION 'Only the leaders of the two teams set the lineups of this friendly';
+  END IF;
+  IF f.status NOT IN ('invited', 'accepted') OR f.result_status IS NOT NULL THEN
+    RAISE EXCEPTION 'The lineup of a friendly can change only until its result is recorded';
+  END IF;
+  IF f.status = 'invited' AND v_team = f.guest_team THEN
+    RAISE EXCEPTION 'Accept the invitation first';
+  END IF;
+  v_size := (SELECT team_size FROM game WHERE game_name = f.game);
+  IF (SELECT count(DISTINCT x) FROM unnest(p_players) x) IS DISTINCT FROM v_size OR cardinality(p_players) <> v_size THEN
+    RAISE EXCEPTION 'The lineup needs exactly % different players', v_size;
+  END IF;
+  IF EXISTS (SELECT 1 FROM unnest(p_players) x
+              WHERE x NOT IN (SELECT username FROM member WHERE team_name = v_team AND status = 'accepted'
+                              UNION ALL SELECT username FROM leader WHERE team_name = v_team)) THEN
+    RAISE EXCEPTION 'Every player must belong to team %', v_team;
+  END IF;
+  IF EXISTS (SELECT 1 FROM unnest(p_players) x JOIN banned_users b ON b.username = x
+              WHERE f.scheduled_time BETWEEN b.start_date AND b.end_date) THEN
+    RAISE EXCEPTION '% is banned at the time of this friendly',
+      (SELECT x FROM unnest(p_players) x JOIN banned_users b ON b.username = x
+        WHERE f.scheduled_time BETWEEN b.start_date AND b.end_date LIMIT 1);
+  END IF;
+  DELETE FROM players_in_friendly WHERE friendly_id = p_friendly AND team_name = v_team;
+  INSERT INTO players_in_friendly (friendly_id, username, team_name) SELECT p_friendly, unnest(p_players), v_team;
+END $$;
+--> statement-breakpoint
+
 -- Leader of a Master-or-higher team invites another team (any rank) to a friendly.
 CREATE OR REPLACE PROCEDURE sp_host_friendly(p_leader varchar, p_guest varchar, p_game varchar, p_time timestamp,
                                              INOUT p_friendly int DEFAULT NULL)
@@ -1824,6 +2140,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM team WHERE team_name = p_guest) THEN
     RAISE EXCEPTION 'There is no team called %', p_guest;
   END IF;
+  IF EXISTS (SELECT 1 FROM team WHERE team_name = p_guest AND status = 'disbanded') THEN
+    RAISE EXCEPTION 'Team % was disbanded', p_guest;
+  END IF;
   IF p_guest = v_host THEN
     RAISE EXCEPTION 'A team cannot play a friendly against itself';
   END IF;
@@ -1836,6 +2155,7 @@ BEGIN
   END IF;
   INSERT INTO friendly_match (host_team, guest_team, game, scheduled_time)
   VALUES (v_host, p_guest, p_game, p_time) RETURNING friendly_id INTO p_friendly;
+  CALL sp_auto_friendly_lineup(p_friendly, v_host);  -- the leader can change it
 END $$;
 --> statement-breakpoint
 
@@ -1864,6 +2184,9 @@ BEGIN
     END IF;
   END IF;
   UPDATE friendly_match SET status = CASE WHEN p_accept THEN 'accepted' ELSE 'declined' END WHERE friendly_id = p_friendly;
+  IF p_accept THEN
+    CALL sp_auto_friendly_lineup(p_friendly, f.guest_team);  -- the leader can change it
+  END IF;
 END $$;
 --> statement-breakpoint
 
@@ -1903,6 +2226,9 @@ BEGIN
   IF f.started OR f.scheduled_time <= localtimestamp THEN
     RAISE EXCEPTION 'The friendly has already started';
   END IF;
+  IF friendly_lineup_problem(p_friendly) IS NOT NULL THEN
+    RAISE EXCEPTION '%', friendly_lineup_problem(p_friendly);
+  END IF;
   UPDATE friendly_match SET started = TRUE WHERE friendly_id = p_friendly;
 END $$;
 --> statement-breakpoint
@@ -1928,6 +2254,9 @@ BEGIN
   END IF;
   IF p_winner NOT IN (f.host_team, f.guest_team) THEN
     RAISE EXCEPTION '% does not play in this friendly', p_winner;
+  END IF;
+  IF friendly_lineup_problem(p_friendly) IS NOT NULL THEN
+    RAISE EXCEPTION '%: complete it before recording the result', friendly_lineup_problem(p_friendly);
   END IF;
   UPDATE friendly_match SET winner = p_winner, result_status = 'proposed' WHERE friendly_id = p_friendly;
 END $$;

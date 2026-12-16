@@ -21,7 +21,7 @@ function MyRegistrationRow({ reg, onChange }: { reg: any; onChange: () => void }
       <div><StatusPill value={status} /></div>
       <div>{placeLabel(placement)}</div>
       <div>{status === "approved"
-        ? `${disputesLeft} of 3`
+        ? `${disputesLeft} of 1`
         : <span className="pg-muted">-</span>}</div>
 
       <Modal>

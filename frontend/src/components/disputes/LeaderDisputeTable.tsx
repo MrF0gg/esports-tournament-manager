@@ -34,7 +34,7 @@ function LeaderDisputeTable() {
   if (disputes.error) return <Notice error>{disputes.error}</Notice>;
   if (!disputes.data) return <Loading />;
 
-  // a result can be disputed once, until the next round is played or the prizes are distributed
+  // a lost result can be disputed until the next round is played or the prizes are distributed; one per tournament
   const open = (played.data ?? []).filter((m) => m.canDispute && !disputes.data!.some((d) => d.matchId === m.id));
 
   return (
@@ -45,13 +45,13 @@ function LeaderDisputeTable() {
             <button type="button" className="pg-btn pg-btn--primary" disabled={!open.length}
               title={open.length ? undefined : "No results left to dispute"}><Flag size={16} /> Dispute a result</button>
           </Modal.Open>
-          {!open.length && <span className="pg-muted" style={{ marginLeft: 10 }}>No results left to dispute (each team has 3 disputes per tournament; upheld ones are given back).</span>}
+          {!open.length && <span className="pg-muted" style={{ marginLeft: 10 }}>No results left to dispute (a team can dispute one result it lost per tournament, even if the dispute is upheld).</span>}
         </div>
         <Modal.Window name="file">
-          <FormModal title="Dispute a result" intro="Tell the organizer why the result is wrong. They will uphold or reject it. Your team has 3 disputes per tournament; an upheld dispute is given back." submitLabel="Send dispute"
+          <FormModal title="Dispute a result" intro="Tell the organizer why the result is wrong. They will uphold or reject it. Only a match your team lost can be disputed, and your team has one dispute per tournament: it is used even if the dispute is upheld." submitLabel="Send dispute"
             fields={[
               { name: "matchId", label: "Match", required: true,
-                options: open.map((m) => ({ value: m.id, label: `${m.matchName} (${m.winner} won; ${m.disputesLeft} of 3 disputes left)` })) },
+                options: open.map((m) => ({ value: m.id, label: `${m.matchName} (${m.winner} won)` })) },
               { name: "description", label: "Why the result is wrong", required: true },
             ]}
             onSubmit={async (v) => {

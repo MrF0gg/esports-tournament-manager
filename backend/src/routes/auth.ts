@@ -68,6 +68,7 @@ authRouter.post("/auth/login", handle(async (req) => {
   await pool.query(`UPDATE users SET banned = EXISTS (SELECT 1 FROM banned_users b
     WHERE b.username = users.username AND now() BETWEEN b.start_date AND b.end_date) WHERE username = $1`, [name]);
   const account = (await accountState(name))!;
+  if (account.deleted) throw new ApiError(403, "This account was deleted");
   if (account.bannedUntil) throw bannedError(account.bannedUntil);
   if (!account.role) throw new ApiError(403, "This account has no role");
 

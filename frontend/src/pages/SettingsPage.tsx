@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import ChangePasswordPage from "./ChangePassword";
-import { api, renameStoredUser } from "../lib/apiClient";
+import { api, clearSession, renameStoredUser } from "../lib/apiClient";
 import { fmtDate } from "../lib/pageKit";
 
 type SettingsTab = "profile" | "security";
@@ -30,6 +31,60 @@ const roleLabel = (me: Me) => {
     if (me.isTeamLeader) return "Team leader";
     return "Player";
 };
+
+/** A player deletes their own account (DELETE /me): they leave their team and every match not played yet. */
+function DeleteAccount({ me }: { me: Me }) {
+    const navigate = useNavigate();
+    const [password, setPassword] = useState("");
+    const [confirming, setConfirming] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+
+    async function remove(e: React.FormEvent) {
+        e.preventDefault();
+        setBusy(true);
+        setError("");
+        try {
+            await api.del("/me", { password });
+            clearSession();
+            navigate("/login", { replace: true, state: { registeredMessage: "Your account was deleted." } });
+        } catch (err: any) {
+            setError(err.message);
+            setBusy(false);
+        }
+    }
+
+    return (
+        <div className="settings-card settings-card--danger">
+            <div className="settings-card__header">
+                <h3>Delete Account</h3>
+                <p>You leave {me.team?.status === "accepted" ? `${me.team.name}` : "your team"} and every match that has not been played yet,
+                    and you can no longer log in. Your past results keep your name. This cannot be undone.</p>
+            </div>
+            {me.isTeamLeader ? (
+                <p className="auth-field__hint">You lead {me.team?.name ?? "a team"}. Make another player its leader before deleting your account.</p>
+            ) : !confirming ? (
+                <div><button type="button" className="settings-danger-btn" onClick={() => setConfirming(true)}>Delete my account</button></div>
+            ) : (
+                <form onSubmit={remove} className="settings-stack">
+                    {error && <div className="auth-alert auth-alert--error" role="alert">{error}</div>}
+                    <div className="auth-field">
+                        <label className="auth-field__label" htmlFor="delete-password">Enter your password to confirm</label>
+                        <input id="delete-password" type="password" className="auth-input" required autoComplete="current-password"
+                            value={password} onChange={(e) => setPassword(e.target.value)} />
+                    </div>
+                    <div className="settings-actions">
+                        <button type="button" className="auth-secondary-btn" disabled={busy}
+                            onClick={() => { setConfirming(false); setPassword(""); setError(""); }}>Cancel</button>
+                        <button type="submit" className="settings-danger-btn" disabled={busy || !password}>
+                            {busy ? "Deleting…" : "Delete account for good"}
+                        </button>
+                    </div>
+                </form>
+            )}
+        </div>
+    );
+}
 
 export default function SettingsPage() {
     const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
@@ -102,6 +157,8 @@ export default function SettingsPage() {
 
     if (loadError) return <div className="auth-alert auth-alert--error" role="alert">{loadError}</div>;
     if (!me) return <p>Loading…</p>;
+    // an admin's username and email are fixed
+    const locked = me.role === "admin";
 
     return (
         <div className="settings-page">
@@ -142,7 +199,9 @@ export default function SettingsPage() {
                         <form className="settings-card" onSubmit={handleSave} noValidate>
                             <div className="settings-card__header">
                                 <h3>Account & Profile</h3>
-                                <p>You can change your username and email{me.role === "organizer" ? " and organization name" : ""}. Your role is fixed.</p>
+                                <p>{locked
+                                    ? "Admin usernames and emails cannot be changed. You can still change your password under Security & Login."
+                                    : <>You can change your username and email{me.role === "organizer" ? " and organization name" : ""}. Your role is fixed.</>}</p>
                             </div>
 
                             <div className="settings-grid">
@@ -156,8 +215,10 @@ export default function SettingsPage() {
                                         autoComplete="username"
                                         minLength={3}
                                         maxLength={50}
+                                        readOnly={locked}
+                                        disabled={locked}
                                     />
-                                    <span className="auth-field__hint">3-50 letters, digits, _ . or -. Your other sessions sign out when it changes.</span>
+                                    {!locked && <span className="auth-field__hint">3-50 letters, digits, _ . or -. Your other sessions sign out when it changes.</span>}
                                 </div>
 
                                 <div className="auth-field">
@@ -175,6 +236,8 @@ export default function SettingsPage() {
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
                                     autoComplete="email"
+                                    readOnly={locked}
+                                    disabled={locked}
                                 />
                             </div>
 
@@ -239,14 +302,14 @@ export default function SettingsPage() {
                                 )}
                             </div>
 
-                            <div className="settings-actions">
+                            {!locked && <div className="settings-actions">
                                 <button type="button" className="auth-secondary-btn" onClick={resetForm} disabled={isSaving}>
                                     Reset
                                 </button>
                                 <button type="submit" className="auth-submit-btn settings-save-btn" disabled={isSaving}>
                                     {isSaving ? "Saving…" : "Save Changes"}
                                 </button>
-                            </div>
+                            </div>}
                         </form>
                     )}
 
@@ -259,6 +322,7 @@ export default function SettingsPage() {
                                 </div>
                                 <ChangePasswordPage embedded={true} />
                             </div>
+                            {me.role === "player" && <DeleteAccount me={me} />}
                         </div>
                     )}
                 </div>

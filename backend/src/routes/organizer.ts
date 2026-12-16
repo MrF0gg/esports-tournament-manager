@@ -98,13 +98,12 @@ organizerRouter.get("/organizer/registrations", organizer, handle((req) => many(
 
 organizerRouter.get("/organizer/disputes", organizer, handle((req, res) => list(req, res, `
   SELECT d.match_id AS "matchId", m.match_name AS "matchName", t.tournament_name AS "tournamentName",
-         d.leader_name AS "leaderName", l.team_name AS "teamName", tm.team1, tm.team2, tm.winner,
+         d.leader_name AS "leaderName", d.team_name AS "teamName", tm.team1, tm.team2, tm.winner,
          d.date, d.status, d.description
     FROM dispute d
     JOIN "match" m ON m.match_id = d.match_id
     JOIN teams_in_match tm ON tm.match_id = m.match_id
     JOIN tournament t ON t.tournament_id = m.tournament_id
-    LEFT JOIN leader l ON l.username = d.leader_name
    WHERE t.organizer_name = $1`,
   ["date", "status", "tournamentName", "matchName", "leaderName"], "-date", [currentUser(req).username])));
 

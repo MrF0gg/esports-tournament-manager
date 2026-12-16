@@ -15,7 +15,8 @@ Base address: `http://localhost:4000`. Bodies and responses are JSON.
 | `POST /auth/login` | Public | `username` (a username or an email), `password` | `token, username, role` |
 | `POST /auth/change-password` | Any | `currentPassword, newPassword` | a new `token, username, role` |
 | `GET /me` | Any | | profile; players also `points, rankName, team, alliance, isTeamLeader, isAllianceLeader` |
-| `PUT /me` (or `PATCH`) | Any | `username?, email?, organizationName?` | updated profile; with a new `token` when the username changed (older sessions end) |
+| `PUT /me` (or `PATCH`) | Any | `username?, email?, organizationName?` | updated profile; with a new `token` when the username changed (older sessions end). Admins cannot change their username or email (403) |
+| `DELETE /me` | Player | `password` | deletes the account: leaves every match not played yet (as a ban does, allowed mid-tournament) and the team; the player is kept with `status = 'deleted'` and renamed `Deleted_Account_<n>` (past results, disputes and bans follow the new name), so the old username and email are free for a new account. Usernames starting with `Deleted_Account_` are refused at sign-up and rename. Team leaders must hand over first. Returns `deleted, removedFromMatches` |
 
 ## Public reading
 | Method and path | Returns |
@@ -44,6 +45,8 @@ Base address: `http://localhost:4000`. Bodies and responses are JSON.
 | `POST /player/teams` | `team` | creates a team led by the caller |
 | `POST /player/join-requests` | `team` | one pending request at a time (409 until it is cancelled or decided) |
 | `POST /player/team/leave` | | also cancels a pending request |
+| `GET /player/invites` | | invites waiting for the player: `team, leader, rankName, points, numberOfPlayers, invitedAt` |
+| `POST /player/invites/respond` | `team, accept` | accepting joins the team (replacing a pending request) and deletes all the player's invites; declining deletes that invite |
 
 ## Team leader and alliance leader
 Role `player`; leadership is checked by the server.
@@ -54,6 +57,11 @@ Role `player`; leadership is checked by the server.
 | `POST /leader/join-requests/decision` | `player, approve` | |
 | `POST /leader/members/remove` | `player` | |
 | `POST /leader/transfer` | `player` | hands over leadership |
+| `POST /leader/invites` | `player` | invites an active player who is not in a team (one invite per team and player) |
+| `POST /leader/invites/cancel` | `player` | withdraws an invite the team sent |
+| `GET /leader/invites` | | invites the team sent that are not answered yet |
+| `GET /leader/invitable-players` | | active players not in a team and not yet invited by this team |
+| `POST /leader/team/disband` | | team becomes `disbanded`: every player leaves, it leaves its alliance, pending registrations are withdrawn, open friendlies cancelled and its invites deleted. Refused while in an unfinished tournament or while it leads an alliance |
 | `GET /leader/matches` (list) | | match rows with `playersNeeded, lineup` |
 | `POST /leader/lineups` | `matchId, players[]` | |
 | `GET /leader/short-lineups` | | `matchId, matchName, scheduledTime, playersNeeded, playersAssigned` for matches lacking players |
@@ -61,20 +69,22 @@ Role `player`; leadership is checked by the server.
 | `POST /leader/registrations` | `tournamentId` | team, or the alliance for alliance tournaments |
 | `DELETE /leader/registrations/:tournamentId` | | withdraws before the start, if no matches are scheduled |
 | `GET /leader/disputes` | | own disputes and outcomes |
-| `POST /leader/disputes` | `matchId, description` | at most 3 per team per tournament; upheld ones are given back (`disputesLeft` on `GET /leader/matches`) |
+| `POST /leader/disputes` | `matchId, description` | only a match the team lost; one per team per tournament, used even if upheld (`disputesLeft` on `GET /leader/matches`). While a dispute in a tournament is pending, its next round is not drawn, Complete round is refused and later results cannot be recorded; deciding the last one draws the next round |
 | `GET /leader/friendlies` | | `team, rankName, canHost, friendlies[]` with `role, opponent, canRespond, canCancel, canStart, canRecord, canConfirm` |
 | `POST /leader/friendlies` | `guest, game, time` | host a friendly (Master or higher team; always online); returns the friendly |
 | `POST /leader/friendlies/respond` | `friendlyId, accept` | invited team accepts or declines |
 | `POST /leader/friendlies/cancel` | `friendlyId` | before it starts: the host, or either leader once accepted |
-| `POST /leader/friendlies/start` | `friendlyId` | host starts an accepted friendly before its time |
+| `POST /leader/friendlies/start` | `friendlyId` | host starts an accepted friendly before its time (both lineups full) |
 | `POST /leader/friendlies/result` | `friendlyId, winner` | host records the winner once started or after the start time |
 | `POST /leader/friendlies/confirm` | `friendlyId, confirm` | invited team confirms, or rejects so the host records it again |
+| `POST /leader/friendlies/lineup` | `friendlyId, players` | sets the team's lineup (exactly the game's team size, players of the team, none banned at its time) until the result is recorded; the invited team after accepting. Lineups are filled in with each team's best players when the friendly is hosted (host) and accepted (guest); both must be full to start it or record the result. `GET /leader/friendlies` gives `lineup, opponentLineup, playersReady, playersNeeded, canEditLineup` |
 | `POST /leader/alliances` | `alliance` | creates an alliance |
 | `POST /leader/alliance-requests` | `alliance` | asks to join; one pending request at a time |
 | `POST /leader/alliance-teams/remove` | `team` | leave, cancel a request, or remove a team |
 | `GET /leader/alliance-requests` | | teams waiting (alliance leader) |
 | `POST /leader/alliance-requests/decision` | `team, approve` | alliance leader |
 | `POST /leader/alliance-lead` | `team` | alliance leader hands the lead to another accepted team |
+| `POST /leader/alliance/disband` | | alliance becomes `disbanded` with no leading team: every team leaves and pending registrations are withdrawn. Refused while in an unfinished tournament |
 | `GET /leader/alliance-matches` | | upcoming matches with `ourTeam, otherTeams` |
 | `POST /leader/alliance-matches/team` | `matchId, team` | changes which team plays |
 
@@ -152,8 +162,7 @@ skip hours in which a team has an accepted friendly.
 |---|---|---|
 | `POST /admin/admins` | `username, email, password` | |
 | `GET /admin/users` (list) | | `username, email, role, banned, date_created` |
-| `PUT /admin/users/:username` | `email?, password?` | |
-| `DELETE /admin/users/:username` | | refused if the account has history |
+| `PUT /admin/users/:username` | `password` | resets the password; admins cannot change usernames or emails (403) or delete accounts |
 | `POST /admin/ban` | `username, start, end` | `removedFromMatches` |
 | `GET /admin/bans` (list) | | `username, startDate, endDate, adminName, state` |
 | `DELETE /admin/bans/:username/:startDate` | | lifts a running or future ban |

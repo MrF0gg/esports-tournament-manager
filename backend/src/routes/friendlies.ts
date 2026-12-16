@@ -6,7 +6,7 @@ import { many, one } from "../lib/db.js";
 import { ApiError, handle } from "../lib/errors.js";
 import { list } from "../lib/list.js";
 import { callProcedure, procedureRoute } from "../lib/procedure.js";
-import { bool, dateTime, int, parse, str } from "../lib/validate.js";
+import { array, bool, dateTime, int, parse, str } from "../lib/validate.js";
 import { currentUser, requireAuth } from "../middleware/auth.js";
 
 export const friendlyRouter = Router();
@@ -49,7 +49,15 @@ friendlyRouter.get("/leader/friendlies", leader, handle(async (req) => {
            (x.state = 'upcoming' AND x."hostTeam" = $1) AS "canStart",
            (x.state IN ('invited', 'upcoming') AND (x."hostTeam" = $1 OR x.state = 'upcoming')) AS "canCancel",
            (x.state = 'awaiting result' AND x."hostTeam" = $1) AS "canRecord",
-           (x.state = 'awaiting confirmation' AND x."guestTeam" = $1) AS "canConfirm"
+           (x.state = 'awaiting confirmation' AND x."guestTeam" = $1) AS "canConfirm",
+           -- lineups: ours can change until the result is recorded (the invited team's once it accepted)
+           (x.state IN ('upcoming', 'awaiting result') OR (x.state = 'invited' AND x."hostTeam" = $1)) AS "canEditLineup",
+           (SELECT team_size FROM game WHERE game_name = x.game) AS "playersNeeded",
+           friendly_lineup_count(x.id, $1) AS "playersReady",
+           coalesce((SELECT array_agg(username ORDER BY username) FROM players_in_friendly
+                      WHERE friendly_id = x.id AND team_name = $1), '{}') AS "lineup",
+           coalesce((SELECT array_agg(username ORDER BY username) FROM players_in_friendly
+                      WHERE friendly_id = x.id AND team_name <> $1), '{}') AS "opponentLineup"
       FROM (${friendlySelect}) AS x
      WHERE $1 IN (x."hostTeam", x."guestTeam")
      ORDER BY x."scheduledTime" DESC, x.id DESC`, [me.team]);
@@ -69,3 +77,4 @@ post("/leader/friendlies/cancel", "sp_cancel_friendly", { friendlyId: int() });
 post("/leader/friendlies/start", "sp_start_friendly", { friendlyId: int() });
 post("/leader/friendlies/result", "sp_record_friendly_result", { friendlyId: int(), winner: str(100) });
 post("/leader/friendlies/confirm", "sp_confirm_friendly_result", { friendlyId: int(), confirm: bool });
+post("/leader/friendlies/lineup", "sp_set_friendly_lineup", { friendlyId: int(), players: array(str(50), 1, 20) });

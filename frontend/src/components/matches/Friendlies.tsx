@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { api } from "../../lib/apiClient";
 import {
-  Btn, ConfirmBtn, Field, fmtTime, FormRow, Input, Notice, Panel, Pill, Select, Show, StatusPill, Table, TeamLink,
+  Btn, ConfirmBtn, enc, Field, fmtTime, FormRow, Input, Notice, Panel, Pill, Select, Show, StatusPill, Table, TeamLink,
   useAction, useData,
 } from "../../lib/pageKit";
 
@@ -81,6 +81,49 @@ function FriendlyActions({ f, act, reload }: { f: any; act: ReturnType<typeof us
   );
 }
 
+/** One friendly's lineup for our team: tick the players, then save. */
+function FriendlyLineupPicker({ f, roster, onSaved }: { f: any; roster: string[]; onSaved: () => void }) {
+  const act = useAction();
+  const [chosen, setChosen] = useState<string[]>(f.lineup ?? []);
+  const toggle = (u: string) => setChosen(chosen.includes(u) ? chosen.filter((x) => x !== u) : [...chosen, u]);
+  const short = chosen.length !== f.playersNeeded;
+  return (
+    <div className="pg-item" style={{ alignItems: "flex-start", flexDirection: "column" }}>
+      <div>
+        <p className="pg-item__title">vs <TeamLink name={f.opponent} /></p>
+        <p className="pg-item__desc">{fmtTime(f.scheduledTime)} · {f.game} · pick {f.playersNeeded} players
+          {" "}<Pill tone={short ? "warn" : "ok"}>{chosen.length} / {f.playersNeeded} chosen</Pill>
+          {f.playersReady < f.playersNeeded && <>{" "}<Pill tone="bad">saved lineup is short: it cannot start or get a result</Pill></>}</p>
+        {f.opponentLineup?.length > 0 && <p className="pg-item__desc">{f.opponent}: {f.opponentLineup.join(", ")}</p>}
+      </div>
+      {act.banner}
+      <div className="pg-checks">
+        {roster.map((u) => (
+          <label key={u}><input type="checkbox" checked={chosen.includes(u)} onChange={() => toggle(u)} />{u}</label>
+        ))}
+      </div>
+      <Btn small kind="primary" disabled={act.busy}
+        onClick={() => act.run(() => api.post("/leader/friendlies/lineup", { friendlyId: f.id, players: chosen }), "Lineup saved.", onSaved)}>Save lineup</Btn>
+    </div>
+  );
+}
+
+/** Lineups of the friendlies not played yet (they are filled in when hosted or accepted). */
+function FriendlyLineups({ team, friendlies, onSaved }: { team: string; friendlies: any[]; onSaved: () => void }) {
+  const roster = useData<any>(`/teams/${enc(team)}`);
+  const open = friendlies.filter((f) => f.canEditLineup);
+  if (!open.length) return null;
+  return (
+    <Panel title="Lineups for friendlies" desc={`Choose which ${team} players play each friendly. Both lineups must be full to start it or record its result.`}>
+      <Show from={roster}>{(t) => (
+        <div className="pg-list">
+          {open.map((f) => <FriendlyLineupPicker key={f.id} f={f} roster={t.roster.map((p: any) => p.username)} onSaved={onSaved} />)}
+        </div>
+      )}</Show>
+    </Panel>
+  );
+}
+
 const resultText = (f: any) =>
   f.winner ? <>{f.winner}{f.resultStatus === "proposed" && <> <Pill tone="warn">to confirm</Pill></>}</> : "-";
 
@@ -102,10 +145,13 @@ export function LeaderFriendlies({ team }: { team: string }) {
             { key: "game", title: "Game" },
             { key: "scheduledTime", title: "Time", render: (f) => fmtTime(f.scheduledTime) },
             { key: "state", title: "Status", render: (f) => <StatusPill value={f.state} /> },
+            { key: "playersReady", title: "Our lineup", render: (f) => f.canEditLineup
+              ? <Pill tone={f.playersReady < f.playersNeeded ? "warn" : "ok"}>{f.playersReady} / {f.playersNeeded}</Pill> : "-" },
             { key: "winner", title: "Winner", render: resultText },
             { key: "actions", title: "", render: (f) => <FriendlyActions f={f} act={act} reload={data.reload} /> },
           ]} />
         </Panel>
+        <FriendlyLineups team={team} friendlies={d.friendlies} onSaved={data.reload} />
       </>
     )}</Show>
   );

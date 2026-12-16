@@ -4,7 +4,6 @@ import {
   LogOut,
   Menu,
   Moon,
-  Search,
   Settings,
   Sun,
   User,
@@ -15,9 +14,6 @@ export type ThemeMode = "light" | "dark";
 export interface HeaderProps {
   title?: string;
   subtitle?: string;
-  searchPlaceholder?: string;
-  searchValue?: string;
-  onSearchChange?: (value: string) => void;
   onOpenMobileMenu?: () => void;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
@@ -42,9 +38,6 @@ function getInitials(name: string): string {
 export function Header({
   title = "Dashboard",
   subtitle,
-  searchPlaceholder = "Search...",
-  searchValue,
-  onSearchChange,
   onOpenMobileMenu,
   theme = "light",
   onToggleTheme,
@@ -104,20 +97,6 @@ export function Header({
       </div>
 
       <div className="header__right">
-        <label className="header__search" aria-label="Search">
-          <span className="header__search-icon" aria-hidden="true">
-            <Search size={16} strokeWidth={2} />
-          </span>
-          <input
-            type="search"
-            className="header__search-input"
-            placeholder={searchPlaceholder}
-            value={searchValue}
-            onChange={(e) => onSearchChange?.(e.target.value)}
-          />
-          <kbd className="header__search-kbd">Ctrl K</kbd>
-        </label>
-
         {actions}
 
         <button

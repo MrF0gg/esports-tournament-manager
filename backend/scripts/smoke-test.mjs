@@ -281,7 +281,10 @@ check("admin removes venue", (await req("DELETE", "/admin/venues/" + vid, null, 
 check("venue in use is kept", (await req("DELETE", "/admin/venues/1", null, admin)).status === 409);
 check("player cannot manage venues", (await req("GET", "/admin/venues", null, leadToken)).status === 403);
 check("admin lists users", (await req("GET", "/admin/users?_end=500", null, admin)).body.length > 100);
-check("admin deletes a new account", (await req("DELETE", "/admin/users/o" + stamp, null, admin)).status === 200);
+check("admin cannot delete accounts", (await req("DELETE", "/admin/users/o" + stamp, null, admin)).status === 404);
+check("admin cannot change a user's email", (await req("PUT", "/admin/users/o" + stamp, { email: `x${stamp}@x.com` }, admin)).status === 403);
+check("admin cannot change their own email", (await req("PUT", "/me", { email: `a${stamp}@x.com` }, admin)).status === 403);
+check("admin cannot rename themselves", (await req("PUT", "/me", { username: `a${stamp}` }, admin)).status === 403);
 await bad("cannot remove a member during a tournament", "/leader/members/remove", { player: mate }, leadToken);
 const idle = `idle_${stamp}`, idleToken = await signIn(idle), guest = `guest_${stamp}`, guestToken = await signIn(guest);
 await ok("team without tournaments", "/player/teams", { team: "Idle " + stamp }, idleToken);
@@ -325,8 +328,8 @@ check("banned player's token -> 403", r.status === 403 && /banned/.test(r.body.e
 const temp = `temp_${stamp}`;
 await req("POST", "/auth/signup", { username: temp, email: `${temp}@x.com`, password: "Passw0rd!1", role: "organizer", organizationName: "Temp" });
 const tempToken = await login(temp, "Passw0rd!1");
-await req("DELETE", "/admin/users/" + temp, null, admin);
-check("deleted account's token -> 401", (await req("POST", "/organizer/standings", { tournamentId: 1 }, tempToken)).status === 401);
+check("admin resets a password", (await req("PUT", "/admin/users/" + temp, { password: "Passw0rd!2" }, admin)).status === 200);
+check("token from before a password reset -> 401", (await req("POST", "/organizer/standings", { tournamentId: 1 }, tempToken)).status === 401);
 const guesses = [];
 for (let i = 0; i < 6; i++) guesses.push((await req("POST", "/auth/login", { username: "guess" + stamp, password: "wrong" })).status);
 check("sixth wrong login -> 429", guesses.join() === "401,401,401,401,401,429", guesses.join());
@@ -609,11 +612,13 @@ round = await roundOf(2);
 check("final and third-place match drawn", round.length === 2 && round.every((m) => m.status === "upcoming"), JSON.stringify(round));
 await lineups(round);
 r = await req("POST", "/organizer/complete-round", complete, orgMena);
-check("complete round 2", r.status === 200 && r.body.matchesCompleted === 2, JSON.stringify(r));
-r = await req("POST", "/organizer/match-results", { matchId: round[0].id, winner: round[0].team2 }, orgMena);
-check("a later result waits for pending disputes", r.status === 409 && /pending disputes/.test(r.body.error), JSON.stringify(r));
+check("round 2 cannot be completed while a dispute is pending", r.status === 409 && /pending disputes/.test(r.body.error), JSON.stringify(r));
+await bad("the winner of a match cannot dispute it", "/leader/disputes", { matchId: round1[1].id, description: "x" }, crew.get(round1[1].team1)[0]);
 await ok("reject the dispute", "/organizer/disputes/decision",
   { leader: await meName(loserOf(round1[0])), matchId: round1[0].id, uphold: false }, orgMena);
+await bad("one dispute per team per tournament, even after the decision", "/leader/disputes", { matchId: round1[0].id, description: "again" }, loserOf(round1[0]));
+r = await req("POST", "/organizer/complete-round", complete, orgMena);
+check("complete round 2", r.status === 200 && r.body.matchesCompleted === 2, JSON.stringify(r));
 for (const m of round) await ok("record round 2 result", "/organizer/match-results", { matchId: m.id, winner: m.team2 }, orgMena);
 // round 2 is played: round 1 results can no longer be disputed
 await bad("no dispute once a later round is played", "/leader/disputes", { matchId: round1[1].id, description: "late" }, loserOf(round1[1]));

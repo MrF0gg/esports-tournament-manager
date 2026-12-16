@@ -36,6 +36,13 @@ export function saveSession(
 }
 
 // ---------- requests ----------
+/** The API writes times in UTC (e.g. "banned until 2027-01-15T00:00:00.000Z"); show them in the user's own time. */
+const localTimes = (message: string) =>
+  message.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})/g, (iso) => {
+    const at = new Date(iso);
+    return isNaN(at.getTime()) ? iso : at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  });
+
 async function send(method: string, path: string, body?: unknown) {
   const token = getToken();
   const res = await fetch(API_URL + path, {
@@ -52,7 +59,7 @@ async function send(method: string, path: string, body?: unknown) {
     clearSession();
     window.location.href = "/login";
   }
-  if (!res.ok) throw new ApiError(res.status, data.error ?? "Request failed");
+  if (!res.ok) throw new ApiError(res.status, localTimes(data.error ?? "Request failed"));
   return { data, res };
 }
 
@@ -62,7 +69,7 @@ export const api = {
     send("POST", p, b).then((r) => r.data as T),
   put: <T = any,>(p: string, b: unknown) =>
     send("PUT", p, b).then((r) => r.data as T),
-  del: <T = any,>(p: string) => send("DELETE", p).then((r) => r.data as T),
+  del: <T = any,>(p: string, body?: unknown) => send("DELETE", p, body).then((r) => r.data as T),
   /** list routes: ?_start&_end&_sort&_order&filters → rows + total */
   list: async <T = any,>(
     p: string,

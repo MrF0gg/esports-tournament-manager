@@ -126,8 +126,7 @@ Sponsor assignment happens at tournament creation; referee assignment at match c
 |---|---|---|
 | [x] | `POST /admin/admins` | `sp_create_admin` |
 | [x] | `GET /admin/users` | Search, filters and pagination |
-| [x] | `PUT /admin/users/:username` | Email, password |
-| [x] | `DELETE /admin/users/:username` | Refused when the account has history |
+| [x] | `PUT /admin/users/:username` | Password reset only (no username, email or account deletion) |
 | [x] | `POST /admin/ban` | `sp_ban_user` (players only) |
 | [x] | `GET /admin/bans` | Current and past bans |
 | [x] | `DELETE /admin/bans/:username/:start` | Lift or shorten a ban, and refresh the `banned` flag |

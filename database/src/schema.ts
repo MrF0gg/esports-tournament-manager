@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   pgTable,
+  pgSequence,
   serial,
   varchar,
   text,
@@ -82,8 +83,13 @@ export const players = pgTable(
       .default(1)
       .notNull()
       .references(() => ranks.rankId, { onUpdate: "cascade" }),
+    // a deleted account keeps its row so past match results still name the player
+    status: varchar("status", { length: 10 }).default("active").notNull(),
   },
-  (t) => [check("players_points_nonneg", sql`${t.points} >= 0`)],
+  (t) => [
+    check("players_points_nonneg", sql`${t.points} >= 0`),
+    check("players_status_valid", sql`${t.status} IN ('active','deleted')`),
+  ],
 );
 
 // ---------- Ban (Admin 1 --- N User) ----------
@@ -199,9 +205,12 @@ export const teams = pgTable(
     allianceStatus: varchar("alliance_status", { length: 20 }),
     // tournaments in which a losing placement costs no points (earned by a top-4 finish with 8+ places)
     lossProtection: integer("loss_protection").default(0).notNull(),
+    // a disbanded team keeps its row (and history) but has no players and no alliance
+    status: varchar("status", { length: 10 }).default("active").notNull(),
   },
   (t) => [
     check("teams_points_nonneg", sql`${t.points} >= 0`),
+    check("teams_status_valid", sql`${t.status} IN ('active','disbanded')`),
     check("teams_loss_protection_nonneg", sql`${t.lossProtection} >= 0`),
     check(
       "teams_alliance_status_valid",
@@ -224,14 +233,17 @@ export const alliances = pgTable(
       .default(1)
       .notNull()
       .references(() => ranks.rankId, { onUpdate: "cascade" }),
+    // only an active alliance has a leading team; a disbanded one keeps its row (and history) but no teams
     leadingTeam: varchar("leading_team", { length: 100 })
-      .notNull()
       .unique()
       .references((): AnyPgColumn => teams.teamName, { onUpdate: "cascade" }),
     lossProtection: integer("loss_protection").default(0).notNull(),
+    status: varchar("status", { length: 10 }).default("active").notNull(),
   },
   (t) => [
     check("alliances_points_nonneg", sql`${t.points} >= 0`),
+    check("alliances_status_valid", sql`${t.status} IN ('active','disbanded')`),
+    check("alliances_leading_team_when_active", sql`(${t.status} = 'active') = (${t.leadingTeam} IS NOT NULL)`),
     check("alliances_loss_protection_nonneg", sql`${t.lossProtection} >= 0`),
   ],
 );
@@ -276,6 +288,25 @@ export const leaders = pgTable("leader", {
     .unique()
     .references(() => teams.teamName, { onUpdate: "cascade" }),
 });
+
+// Team Invites Player: a team leader invites a player who is not in a team. Accepting one invite (or having
+// a join request accepted) deletes all of that player's invites.
+export const invites = pgTable(
+  "invite",
+  {
+    teamName: varchar("team_name", { length: 100 })
+      .notNull()
+      .references(() => teams.teamName, { onUpdate: "cascade", onDelete: "cascade" }),
+    username: varchar("username", { length: 50 })
+      .notNull()
+      .references(() => players.username, { onUpdate: "cascade", onDelete: "cascade" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.teamName, t.username] })],
+);
+
+// Numbers for the names of deleted accounts: Deleted_Account_1, Deleted_Account_2, ...
+export const deletedAccountSeq = pgSequence("deleted_account_seq");
 
 // ---------- TOURNAMENT hierarchy (disjoint: Team Tournament | Alliance Tournament) ----------
 export const tournaments = pgTable(
@@ -543,9 +574,14 @@ export const playerMatches = pgTable(
 export const disputes = pgTable(
   "dispute",
   {
+    // the player who filed it, and the team it belongs to (it stays with the team after a change of
+    // leader, and stays on record if the team is disbanded)
     leaderName: varchar("leader_name", { length: 50 })
       .notNull()
-      .references(() => leaders.username, { onUpdate: "cascade" }),
+      .references(() => players.username, { onUpdate: "cascade" }),
+    teamName: varchar("team_name", { length: 100 })
+      .notNull()
+      .references(() => teams.teamName, { onUpdate: "cascade" }),
     matchId: integer("match_id")
       .notNull()
       .references(() => matches.matchId, { onDelete: "cascade" }),
@@ -593,4 +629,22 @@ export const friendlyMatches = pgTable(
     check("friendly_result_when_accepted", sql`${t.winner} IS NULL OR ${t.status} = 'accepted'`),
     check("friendly_started_when_accepted", sql`NOT ${t.started} OR ${t.status} = 'accepted'`),
   ],
+);
+
+// Players In Friendly: each team's lineup for a friendly, set by its leader (filled in with the team's best
+// players when the friendly is hosted or accepted). Only players still in the team count.
+export const playersInFriendly = pgTable(
+  "players_in_friendly",
+  {
+    friendlyId: integer("friendly_id")
+      .notNull()
+      .references(() => friendlyMatches.friendlyId, { onDelete: "cascade" }),
+    username: varchar("username", { length: 50 })
+      .notNull()
+      .references(() => players.username, { onUpdate: "cascade", onDelete: "cascade" }),
+    teamName: varchar("team_name", { length: 100 })
+      .notNull()
+      .references(() => teams.teamName, { onUpdate: "cascade", onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.friendlyId, t.username] })],
 );

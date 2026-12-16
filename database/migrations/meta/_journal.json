@@ -120,6 +120,41 @@
       "when": 1797033365696,
       "tag": "0016_friendlies_online",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797450997374,
+      "tag": "0017_player_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797451423084,
+      "tag": "0018_disband",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797451903444,
+      "tag": "0019_invites",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797452891067,
+      "tag": "0020_deleted_account_names",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797454206204,
+      "tag": "0021_friendly_lineups",
+      "breakpoints": true
     }
   ]
 }

@@ -394,8 +394,10 @@ async function seed(db: Parameters<Parameters<typeof root.transaction>[0]>[0]) {
   // many more alliances, their teams and players, and alliance tournaments (finished, running, upcoming)
   await seedAlliances(db, { today, password: userPw, existingHandles: everyone, disputes, gameRows });
 
+  // each dispute belongs to the team its leader leads
+  const teamOfLeader = new Map((await db.select().from(s.leaders)).map((l) => [l.username, l.teamName]));
   await db.insert(s.disputes).values(disputes.map((x) => ({
-    leaderName: x.leader, matchId: x.matchId, description: x.text, status: x.status, date: x.date,
+    leaderName: x.leader, teamName: teamOfLeader.get(x.leader)!, matchId: x.matchId, description: x.text, status: x.status, date: x.date,
   })));
 
   // current bans (players without a team)

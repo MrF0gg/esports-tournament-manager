@@ -28,7 +28,9 @@ export function AllianceDetailPage() {
       <Show from={a}>{(d) => (
         <>
           <div className="pg-grid">
-            <Panel title="Alliance rank" desc={<>Led by {d.leader ? <PlayerLink name={d.leader} /> : "-"}.</>}>
+            <Panel title="Alliance rank" desc={d.status === "disbanded"
+              ? <><Pill tone="bad">Disbanded</Pill> This alliance was disbanded: its teams left. Its history stays.</>
+              : <>Led by {d.leader ? <PlayerLink name={d.leader} /> : "-"}.</>}>
               <RankWheel points={d.points} rankName={d.rankName} />
               <p className="pg-muted"><Pill tone={d.lossProtection > 0 ? "ok" : undefined}>Loss protection: {d.lossProtection}</Pill>{" "}
                 {protectionText(d.lossProtection)}</p>
@@ -37,7 +39,7 @@ export function AllianceDetailPage() {
               <ShareDonut center={d.teams.length} sub="teams" items={d.teams.map((t: any) => ({ label: t.name, value: t.points }))} />
             </Panel>
           </div>
-          <Panel title="Teams" desc={`Founded ${fmtDay(d.foundingDate)}. Leading team: ${d.leadingTeam}.`}>
+          <Panel title="Teams" desc={`Founded ${fmtDay(d.foundingDate)}.${d.leadingTeam ? ` Leading team: ${d.leadingTeam}.` : ""}`}>
             <Table rows={d.teams} columns={[
               { key: "name", title: "Team", render: (t) => <TeamLink name={t.name} /> },
               { key: "lead", title: "", render: (t) => (t.name === d.leadingTeam ? <Pill tone="info">Leading team</Pill> : null) },
@@ -71,7 +73,8 @@ export function PlayerDetailPage() {
     <Page title={name} intro="Player profile: points, rank, team and recent matches.">
       <Show from={p}>{(d) => (
         <div className="pg-grid">
-          <Panel title="Rank progress" desc={<>{d.isTeamLeader ? "Leads" : d.team ? "Plays for" : "No team"} {d.team && <TeamLink name={d.team} />}</>}>
+          <Panel title="Rank progress" desc={d.deleted ? "This player deleted their account. Their past results stay."
+            : <>{d.isTeamLeader ? "Leads" : d.team ? "Plays for" : "No team"} {d.team && <TeamLink name={d.team} />}</>}>
             <RankWheel points={d.points} rankName={d.rankName} />
             <p className="pg-muted"><WinStreak streak={d.winStreak} next={d.nextWinMultiplier} /></p>
           </Panel>

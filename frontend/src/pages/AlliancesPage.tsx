@@ -113,7 +113,13 @@ function MyAlliance({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         <Panel title="Teams in the alliance"
           desc={leads ? "You lead this alliance. Choose which team plays each game on the Matches page (Alliance matches)."
             : `Led by ${d.leader} (${d.leadingTeam}).`}
-          actions={!leads && (
+          actions={leads ? (
+            <ConfirmBtn kind="danger" disabled={act.busy} title={`Disband ${d.name}?`} confirmLabel="Disband alliance"
+              question="Every team leaves the alliance and pending registrations are withdrawn. The alliance stays on record as disbanded with its history; it cannot be brought back. Not possible while it is in an unfinished tournament."
+              onConfirm={() => act.run(() => api.post("/leader/alliance/disband", {}), `${d.name} was disbanded.`, reload, () => void refreshStoredUser())}>
+              Disband alliance
+            </ConfirmBtn>
+          ) : (
             <ConfirmBtn kind="danger" disabled={act.busy} title={`Take ${myTeam} out of ${d.name}?`} confirmLabel="Leave alliance"
               question="Your team leaves the alliance and no longer plays its alliance tournaments."
               onConfirm={() => act.run(() => api.post("/leader/alliance-teams/remove", { team: myTeam }), "Your team left the alliance.", reload, () => void refreshStoredUser())}>

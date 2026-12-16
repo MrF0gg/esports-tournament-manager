@@ -4,7 +4,7 @@ import { many, one } from "../lib/db.js";
 import { handle } from "../lib/errors.js";
 import { list } from "../lib/list.js";
 import { procedureRoute } from "../lib/procedure.js";
-import { str } from "../lib/validate.js";
+import { bool, str } from "../lib/validate.js";
 import { currentUser, requireAuth } from "../middleware/auth.js";
 import { matchSelect } from "./matches.js";
 
@@ -54,3 +54,13 @@ playerRouter.get("/player/stats", player, handle((req) => one(`
 procedureRoute(playerRouter, "/player/teams", "player", "sp_create_team", { team: str(100) });
 procedureRoute(playerRouter, "/player/join-requests", "player", "sp_request_join_team", { team: str(100) });
 procedureRoute(playerRouter, "/player/team/leave", "player", "sp_leave_team", {});
+// accepting joins the team and deletes all the player's other invites; declining deletes this one
+procedureRoute(playerRouter, "/player/invites/respond", "player", "sp_respond_invite", { team: str(100), accept: bool });
+
+// invites waiting for the player's answer
+playerRouter.get("/player/invites", player, handle(async (req) => many(`
+  SELECT i.team_name AS "team", l.username AS "leader", t.points, r.rank_name AS "rankName",
+         team_player_count(t.team_name) AS "numberOfPlayers", i.created_at AS "invitedAt"
+    FROM invite i JOIN team t USING (team_name) JOIN rank r ON r.rank_id = t.rank
+    LEFT JOIN leader l ON l.team_name = t.team_name
+   WHERE i.username = $1 ORDER BY i.created_at DESC`, [currentUser(req).username])));
