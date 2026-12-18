@@ -64,53 +64,55 @@ leadership. Routes marked *list* accept `_start, _end, _sort, _order, column=val
 | 40 | GET | `/leader/matches` | team's matches with lineups (list) |
 | 41 | POST | `/leader/lineups` | set a match lineup |
 | 42 | GET | `/leader/short-lineups` | matches still missing players |
-| 43 | GET | `/leader/registrations` | team and alliance registrations |
-| 44 | POST | `/leader/registrations` | register for a tournament (the alliance leader for alliance tournaments) |
-| 45 | DELETE | `/leader/registrations/:tournamentId` | withdraw before the draw |
-| 46 | GET | `/leader/disputes` | own disputes |
-| 47 | POST | `/leader/disputes` | dispute a match result |
+| 43 | GET | `/leader/roster` | the team for picking lineups, with who is banned now |
+| 44 | GET | `/leader/registrations` | team and alliance registrations |
+| 45 | POST | `/leader/registrations` | register for a tournament (the alliance leader for alliance tournaments) |
+| 46 | DELETE | `/leader/registrations/:tournamentId` | withdraw before the draw |
+| 47 | GET | `/leader/disputes` | own disputes |
+| 48 | POST | `/leader/disputes` | dispute a match result |
 
 ## Alliances (8)
 | # | Method | Path | Who | Purpose |
 |---|---|---|---|---|
-| 48 | POST | `/leader/alliances` | team leader | create an alliance and lead it |
-| 49 | POST | `/leader/alliance-requests` | team leader | ask to join an alliance |
-| 50 | POST | `/leader/alliance-teams/remove` | team or alliance leader | leave, cancel a request, or remove a team |
-| 51 | GET | `/leader/alliance-requests` | alliance leader | teams asking to join |
-| 52 | POST | `/leader/alliance-requests/decision` | alliance leader | accept or reject a team |
-| 53 | POST | `/leader/alliance-lead` | alliance leader | hand the lead to another team |
-| 54 | GET | `/leader/alliance-matches` | alliance leader | upcoming matches and which team plays |
-| 55 | POST | `/leader/alliance-matches/team` | alliance leader | change which team plays a match |
+| 49 | POST | `/leader/alliances` | team leader | create an alliance and lead it |
+| 50 | POST | `/leader/alliance-requests` | team leader | ask to join an alliance |
+| 51 | POST | `/leader/alliance-teams/remove` | team or alliance leader | leave, cancel a request, or remove a team |
+| 52 | GET | `/leader/alliance-requests` | alliance leader | teams asking to join |
+| 53 | POST | `/leader/alliance-requests/decision` | alliance leader | accept or reject a team |
+| 54 | POST | `/leader/alliance-lead` | alliance leader | hand the lead to another team |
+| 55 | GET | `/leader/alliance-matches` | alliance leader | upcoming matches and which team plays |
+| 56 | POST | `/leader/alliance-matches/team` | alliance leader | change which team plays a match |
 
 ## Organizer (16)
 | # | Method | Path | Purpose |
 |---|---|---|---|
-| 56 | GET | `/organizer/tournaments` | own tournaments with what is waiting (list) |
-| 57 | POST | `/organizer/tournaments` | create a tournament |
-| 58 | PUT | `/organizer/tournaments/:id` | edit before the start |
-| 59 | PUT | `/organizer/tournaments/:id/prizes` | replace the prizes before the start |
-| 60 | DELETE | `/organizer/tournaments/:id` | cancel while no match has a result |
-| 61 | POST | `/organizer/start-tournament` | draw now with the approved participants |
-| 62 | GET | `/organizer/registrations` | pending registrations |
-| 63 | POST | `/organizer/registrations/decision` | approve or reject a registration |
-| 64 | PUT | `/organizer/matches/:id` | change a match's venue or referee |
-| 65 | POST | `/organizer/complete-round` | mark the current round as played |
-| 66 | POST | `/organizer/match-results` | record a winner |
-| 67 | POST | `/organizer/match-results/correct` | correct a recorded winner |
-| 68 | GET | `/organizer/disputes` | disputes on own tournaments (list) |
-| 69 | POST | `/organizer/disputes/decision` | uphold or reject a dispute |
-| 70 | POST | `/organizer/standings` | publish the standings |
-| 71 | POST | `/organizer/distribute-prizes` | distribute the prizes |
+| 57 | GET | `/organizer/tournaments` | own tournaments with what is waiting (list) |
+| 58 | POST | `/organizer/tournaments` | create a tournament |
+| 59 | PUT | `/organizer/tournaments/:id` | edit before the start |
+| 60 | PUT | `/organizer/tournaments/:id/prizes` | replace the prizes before the start |
+| 61 | DELETE | `/organizer/tournaments/:id` | cancel while no match has a result |
+| 62 | POST | `/organizer/start-tournament` | draw now with the approved participants |
+| 63 | GET | `/organizer/registrations` | pending registrations |
+| 64 | POST | `/organizer/registrations/decision` | approve or reject a registration |
+| 65 | PUT | `/organizer/matches/:id` | change a match's venue or referee |
+| 66 | POST | `/organizer/complete-round` | mark the current round as played |
+| 67 | POST | `/organizer/match-results` | record a winner |
+| 68 | POST | `/organizer/match-results/correct` | correct a recorded winner |
+| 69 | GET | `/organizer/disputes` | disputes on own tournaments (list) |
+| 70 | POST | `/organizer/disputes/decision` | uphold or reject a dispute |
+| 71 | POST | `/organizer/standings` | publish the standings |
+| 72 | POST | `/organizer/distribute-prizes` | distribute the prizes |
 
 ## Admin (31)
 | # | Method | Path | Purpose |
 |---|---|---|---|
-| 72 | POST | `/admin/admins` | create an admin |
-| 73 | GET | `/admin/users` | all accounts (list) |
-| 74 | PUT | `/admin/users/:username` | reset an account's password |
-| 76 | POST | `/admin/ban` | ban a player for a period |
-| 77 | GET | `/admin/bans` | bans (list) |
-| 78 | DELETE | `/admin/bans/:username/:start` | lift a ban |
+| 73 | POST | `/admin/admins` | create an admin |
+| 74 | GET | `/admin/users` | all accounts (list) |
+| 75 | PUT | `/admin/users/:username` | reset an account's password |
+| 76 | GET | `/admin/ban-options/:username` | the team a player leads and who could take it over if banned |
+| 77 | POST | `/admin/ban` | ban a player for a period (a team leader hands the team over) |
+| 78 | GET | `/admin/bans` | bans (list) |
+| 79 | DELETE | `/admin/bans/:username/:start` | lift a ban |
 
 Games, venues, sponsors and referees each have the same six routes. `:id` is the game name for games and the
 number for the others.
@@ -127,15 +129,15 @@ number for the others.
 ## Reports, admin only (12)
 | # | Method | Path | Report |
 |---|---|---|---|
-| 103 | GET | `/reports` | the list of reports |
-| 104 | GET | `/reports/m1-user-summary` | user accounts |
-| 105 | GET | `/reports/m2-player-points-stats` | player points |
-| 106 | GET | `/reports/m3-team-points-stats` | team points |
-| 107 | GET | `/reports/m4-alliance-size-stats` | alliance sizes |
-| 108 | GET | `/reports/m5-prize-pool-stats` | prize pool |
-| 109 | GET | `/reports/m6-matches-per-tournament-stats` | matches per tournament |
-| 110 | GET | `/reports/m7-referee-workload-stats` | referee workload |
-| 111 | GET | `/reports/m8-dispute-summary` | disputes |
-| 112 | GET | `/reports/d1-team-standings` | team standings per tournament (list) |
-| 113 | GET | `/reports/d2-player-performance` | player performance (list) |
-| 114 | GET | `/reports/d3-tournament-overview` | activity per organizer and sponsor (list) |
+| 104 | GET | `/reports` | the list of reports |
+| 105 | GET | `/reports/m1-user-summary` | user accounts |
+| 106 | GET | `/reports/m2-player-points-stats` | player points |
+| 107 | GET | `/reports/m3-team-points-stats` | team points |
+| 108 | GET | `/reports/m4-alliance-size-stats` | alliance sizes |
+| 109 | GET | `/reports/m5-prize-pool-stats` | prize pool |
+| 110 | GET | `/reports/m6-matches-per-tournament-stats` | matches per tournament |
+| 111 | GET | `/reports/m7-referee-workload-stats` | referee workload |
+| 112 | GET | `/reports/m8-dispute-summary` | disputes |
+| 113 | GET | `/reports/d1-team-standings` | team standings per tournament (list) |
+| 114 | GET | `/reports/d2-player-performance` | player performance (list) |
+| 115 | GET | `/reports/d3-tournament-overview` | activity per organizer and sponsor (list) |

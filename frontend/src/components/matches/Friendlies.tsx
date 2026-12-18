@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api } from "../../lib/apiClient";
 import {
   Btn, ConfirmBtn, enc, Field, fmtTime, FormRow, Input, Notice, Panel, Pill, Select, Show, StatusPill, Table, TeamLink,
-  useAction, useData,
+  useAction, useData, RosterChecks, type RosterPlayer,
 } from "../../lib/pageKit";
 
 /** today's date on this computer's clock, as YYYY-MM-DD */
@@ -82,7 +82,7 @@ function FriendlyActions({ f, act, reload }: { f: any; act: ReturnType<typeof us
 }
 
 /** One friendly's lineup for our team: tick the players, then save. */
-function FriendlyLineupPicker({ f, roster, onSaved }: { f: any; roster: string[]; onSaved: () => void }) {
+function FriendlyLineupPicker({ f, roster, onSaved }: { f: any; roster: RosterPlayer[]; onSaved: () => void }) {
   const act = useAction();
   const [chosen, setChosen] = useState<string[]>(f.lineup ?? []);
   const toggle = (u: string) => setChosen(chosen.includes(u) ? chosen.filter((x) => x !== u) : [...chosen, u]);
@@ -97,11 +97,7 @@ function FriendlyLineupPicker({ f, roster, onSaved }: { f: any; roster: string[]
         {f.opponentLineup?.length > 0 && <p className="pg-item__desc">{f.opponent}: {f.opponentLineup.join(", ")}</p>}
       </div>
       {act.banner}
-      <div className="pg-checks">
-        {roster.map((u) => (
-          <label key={u}><input type="checkbox" checked={chosen.includes(u)} onChange={() => toggle(u)} />{u}</label>
-        ))}
-      </div>
+      <RosterChecks roster={roster} chosen={chosen} toggle={toggle} />
       <Btn small kind="primary" disabled={act.busy}
         onClick={() => act.run(() => api.post("/leader/friendlies/lineup", { friendlyId: f.id, players: chosen }), "Lineup saved.", onSaved)}>Save lineup</Btn>
     </div>
@@ -110,14 +106,14 @@ function FriendlyLineupPicker({ f, roster, onSaved }: { f: any; roster: string[]
 
 /** Lineups of the friendlies not played yet (they are filled in when hosted or accepted). */
 function FriendlyLineups({ team, friendlies, onSaved }: { team: string; friendlies: any[]; onSaved: () => void }) {
-  const roster = useData<any>(`/teams/${enc(team)}`);
+  const roster = useData<RosterPlayer[]>("/leader/roster");
   const open = friendlies.filter((f) => f.canEditLineup);
   if (!open.length) return null;
   return (
     <Panel title="Lineups for friendlies" desc={`Choose which ${team} players play each friendly. Both lineups must be full to start it or record its result.`}>
       <Show from={roster}>{(t) => (
         <div className="pg-list">
-          {open.map((f) => <FriendlyLineupPicker key={f.id} f={f} roster={t.roster.map((p: any) => p.username)} onSaved={onSaved} />)}
+          {open.map((f) => <FriendlyLineupPicker key={f.id} f={f} roster={t} onSaved={() => { roster.reload(); onSaved(); }} />)}
         </div>
       )}</Show>
     </Panel>

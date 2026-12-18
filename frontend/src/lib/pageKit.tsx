@@ -271,6 +271,31 @@ export function Pill({ children, tone }: { children: ReactNode; tone?: "ok" | "b
   return <span className={`pg-pill ${tone ? `pg-pill--${tone}` : ""}`}>{children}</span>;
 }
 
+/** A player of the leader's team (GET /leader/roster). A banned player counts as out of the team until the ban ends. */
+export interface RosterPlayer {
+  username: string;
+  points: number;
+  isLeader: boolean;
+  banned: boolean;
+  bannedUntil: string | null;
+}
+
+/** Tick boxes for a lineup: banned players are listed but cannot be picked. */
+export function RosterChecks({ roster, chosen, toggle }: { roster: RosterPlayer[]; chosen: string[]; toggle: (u: string) => void }) {
+  return (
+    <div className="pg-checks">
+      {roster.map((p) => (
+        <label key={p.username}>
+          <input type="checkbox" disabled={p.banned} checked={!p.banned && chosen.includes(p.username)}
+            onChange={() => toggle(p.username)} />
+          {p.username}
+          {p.banned && <>{" "}<Pill tone="bad">banned until {fmtTime(p.bannedUntil)}</Pill></>}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 const statusTone: Record<string, "ok" | "bad" | "warn" | "info"> = {
   played: "ok", completed: "ok", accepted: "ok", approved: "ok", distributed: "ok", upheld: "ok", active: "bad",
   upcoming: "info", ongoing: "warn", pending: "warn", "awaiting result": "warn", future: "info",

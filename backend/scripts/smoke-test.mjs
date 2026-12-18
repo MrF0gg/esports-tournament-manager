@@ -247,10 +247,8 @@ for (const [i, [, token, , lineup]] of sides.entries()) {
   await ok("set lineup " + i, "/leader/lineups", { matchId: match.matchId, players: lineup }, token);
 }
 r = await req("POST", "/admin/ban", { username: sides[0][3][1], start: "2998-01-01T00:00:00Z", end: "2998-02-01T00:00:00Z" }, admin);
-check("a ban that ends before the match keeps the lineup", r.status === 200 && r.body.removedFromMatches === 0, JSON.stringify(r));
-r = await req("POST", "/admin/ban", { username: sides[0][3][1], start: "2999-01-01T11:30:00Z", end: "2999-01-01T13:00:00Z" }, admin);
-check("a ban during the match removes the player", r.status === 200 && r.body.removedFromMatches === 1, JSON.stringify(r));
-for (const start of ["2998-01-01T00:00:00Z", "2999-01-01T11:30:00Z"]) await req("DELETE", `/admin/bans/${sides[0][3][1]}/${encodeURIComponent(start)}`, null, admin);
+check("a ban removes the player from lineups without a result, even of later matches", r.status === 200 && r.body.removedFromMatches === 1, JSON.stringify(r));
+await req("DELETE", `/admin/bans/${sides[0][3][1]}/${encodeURIComponent("2998-01-01T00:00:00Z")}`, null, admin);
 await ok("replace lineup", "/leader/lineups", { matchId: match.matchId, players: sides[0][3] }, leadToken);
 await bad("result of an unplayed match", "/organizer/match-results", { matchId: match.matchId, winner: team }, orgMena);
 await ok("hand over leadership", "/leader/transfer", { player: sides[1][3][1] }, otherToken);

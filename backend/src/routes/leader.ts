@@ -40,6 +40,16 @@ leaderRouter.get("/leader/short-lineups", leader, handle((req) => many(`
          players_needed AS "playersNeeded", players_assigned::int AS "playersAssigned"
     FROM vw_short_lineups WHERE leader_name = $1 ORDER BY scheduled_time`, [currentUser(req).username])));
 
+// the leader's team for picking lineups: a player banned now counts as out of the team until the ban ends
+leaderRouter.get("/leader/roster", leader, handle(async (req) => many(`
+  SELECT x.username, p.points, x.leader AS "isLeader", is_banned(x.username) AS "banned",
+         (SELECT max(b.end_date) FROM banned_users b WHERE b.username = x.username
+             AND b.start_date <= localtimestamp AND b.end_date > localtimestamp) AS "bannedUntil"
+    FROM (SELECT username, true AS leader FROM leader WHERE team_name = $1
+          UNION ALL SELECT username, false FROM member WHERE team_name = $1 AND status = 'accepted') x
+    JOIN player p ON p.username = x.username
+   ORDER BY is_banned(x.username), x.leader DESC, p.points DESC, x.username`, [await ledTeam(currentUser(req).username)])));
+
 // ---------- reads and withdrawal ----------
 /** The team the caller leads, or 403. */
 async function ledTeam(username: string): Promise<string> {
@@ -125,6 +135,7 @@ leaderRouter.get("/leader/matches", leader, handle(async (req, res) => list(req,
                 WHERE pm.match_id = x."id" AND pm.username IN (
                   SELECT username FROM leader WHERE team_name = $1
                   UNION ALL SELECT username FROM member WHERE team_name = $1 AND status = 'accepted')
+                  AND NOT is_banned(pm.username)
                 ORDER BY 1) AS "lineup",
          disputes_left($1, x."tournamentId") AS "disputesLeft",
          -- a lost result can be disputed until a later round is played or the prizes are distributed, and

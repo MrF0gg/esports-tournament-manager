@@ -37,6 +37,16 @@ DROP PROCEDURE IF EXISTS sp_delete_match(varchar, int);
 DROP PROCEDURE IF EXISTS sp_update_match(varchar, int, timestamp, int, int);
 --> statement-breakpoint
 
+-- Is the player under a ban right now? While a ban runs the player counts as not in their team: they cannot
+-- be put in a lineup, do not count towards a lineup or the team's size, and are never picked automatically.
+-- (Also defined in migration 0022, which needs it before this file is re-applied.)
+CREATE OR REPLACE FUNCTION is_banned(p_username varchar) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM banned_users WHERE username = p_username
+                    AND start_date <= localtimestamp AND end_date > localtimestamp)
+$$;
+--> statement-breakpoint
+
 -- names for error messages: users see names, never ids
 CREATE OR REPLACE FUNCTION tournament_label(p_tournament int) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT coalesce((SELECT tournament_name::text FROM tournament WHERE tournament_id = p_tournament), 'this tournament')
@@ -648,9 +658,17 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- Organizer records a result: winner, then lineup points (sp_apply_match_points)
+-- Organizer records a result: winner, then lineup points (sp_apply_match_points).
+-- Short lineups (after a ban, or a player leaving) are first topped up from the team's free players. A team
+-- that still cannot field a full lineup forfeits: only the other team can be recorded as the winner. When
+-- neither team can field one, no result can be recorded.
 CREATE OR REPLACE PROCEDURE sp_record_match_result(p_organizer varchar, p_match int, p_winner varchar)
 LANGUAGE plpgsql AS $$
+DECLARE
+  tm teams_in_match%ROWTYPE;
+  v_size int;
+  v_short1 boolean;
+  v_short2 boolean;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM "match" m JOIN tournament t USING (tournament_id)
                   WHERE m.match_id = p_match AND t.organizer_name = p_organizer) THEN
@@ -659,9 +677,21 @@ BEGIN
   IF EXISTS (SELECT 1 FROM "match" WHERE match_id = p_match AND scheduled_time > localtimestamp AND NOT completed) THEN
     RAISE EXCEPTION '% has not been played yet', match_label(p_match);
   END IF;
-  IF (SELECT count(*) FROM players_in_match WHERE match_id = p_match)
-     <> (SELECT 2 * g.team_size FROM "match" m JOIN game g ON g.game_name = m.game WHERE m.match_id = p_match) THEN
-    RAISE EXCEPTION 'Both teams need a full lineup before a result can be recorded';
+  SELECT * INTO tm FROM teams_in_match WHERE match_id = p_match;
+  IF tm.winner IS NULL THEN
+    CALL sp_auto_lineup(p_match, tm.team1);
+    CALL sp_auto_lineup(p_match, tm.team2);
+  END IF;
+  v_size := (SELECT g.team_size FROM "match" m JOIN game g ON g.game_name = m.game WHERE m.match_id = p_match);
+  v_short1 := lineup_count(p_match, tm.team1) < v_size;
+  v_short2 := lineup_count(p_match, tm.team2) < v_size;
+  IF v_short1 AND v_short2 THEN
+    RAISE EXCEPTION 'Neither % nor % has enough players free to field a full lineup for %',
+      tm.team1, tm.team2, match_label(p_match);
+  END IF;
+  IF (v_short1 AND p_winner = tm.team1) OR (v_short2 AND p_winner = tm.team2) THEN
+    RAISE EXCEPTION '% cannot field a full lineup and forfeits %: record % as the winner', p_winner,
+      match_label(p_match), CASE WHEN p_winner = tm.team1 THEN tm.team2 ELSE tm.team1 END;
   END IF;
   -- a pending dispute on an earlier round could still change who plays here
   IF EXISTS (SELECT 1 FROM "match" m
@@ -795,13 +825,32 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- Admin: "Ban or suspend violating players"
--- Touches: admin, users, banned_users, players_in_match, match, teams_in_match.
--- Banned player is removed from every upcoming, unfinished match; returns how many
--- lineup spots were removed so the team leader can be prompted to replace them.
+-- Admin: "Ban or suspend violating players" (players only: organizers and admins cannot be banned)
+-- Touches: admin, users, player, banned_users, leader, member, players_in_match, match, teams_in_match,
+-- players_in_friendly, friendly_match.
+-- 1. A team leader hands the team over first: to p_new_leader, or else to the active member with the most
+--    points who is not banned during this ban. The new leader keeps the team when the ban ends or is lifted,
+--    and leads the alliance too when the team is its leading team. With no one able to take over, the
+--    banned player stays leader.
+-- 2. While the ban runs the player counts as not in their team (is_banned): no lineup can take them, and
+--    they do not count towards lineups or the team's size. A ban that starts now takes them out of the lineup
+--    of every tournament match and friendly that has no result yet, whatever its date, and each of those
+--    lineups is topped up from the team's free players (sp_auto_lineup, sp_auto_friendly_lineup). Their
+--    leader can pick them again once the ban is over.
+-- Returns the new leader (NULL if none), the lineup places removed, and how many of those lineups are still
+-- short because the team has no free player left (its leader completes them, or the team forfeits the match).
+DROP PROCEDURE IF EXISTS sp_ban_user(varchar, varchar, timestamp, timestamp, int);
+--> statement-breakpoint
 CREATE OR REPLACE PROCEDURE sp_ban_user(
-  p_admin varchar, p_username varchar, p_start timestamp, p_end timestamp, INOUT p_removed int DEFAULT 0)
+  p_admin varchar, p_username varchar, p_start timestamp, p_end timestamp,
+  INOUT p_new_leader varchar DEFAULT NULL, INOUT p_removed int DEFAULT 0, INOUT p_short int DEFAULT 0)
 LANGUAGE plpgsql AS $$
+DECLARE
+  v_led varchar := (SELECT team_name FROM leader WHERE username = p_username);
+  v_team varchar;
+  v_ids int[];
+  v_teams varchar[];
+  i int;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM admin WHERE username = p_admin) THEN
     RAISE EXCEPTION '% is not an administrator', p_admin;
@@ -812,19 +861,84 @@ BEGIN
   IF EXISTS (SELECT 1 FROM player WHERE username = p_username AND status = 'deleted') THEN
     RAISE EXCEPTION '% deleted their account', p_username;
   END IF;
+  IF p_new_leader IS NOT NULL AND v_led IS NULL THEN
+    RAISE EXCEPTION '% does not lead a team, so there is no leadership to hand over', p_username;
+  END IF;
+  p_removed := 0;   -- callers pass NULL for the counts
+  p_short := 0;
   INSERT INTO banned_users (username, start_date, end_date, admin_name)
   VALUES (p_username, p_start, p_end, p_admin);
-  UPDATE users SET banned = TRUE WHERE username = p_username;
+  UPDATE users SET banned = banned OR (p_start <= localtimestamp AND p_end > localtimestamp)
+   WHERE username = p_username;
 
-  DELETE FROM players_in_match pm
-   USING "match" m
-   WHERE pm.match_id = m.match_id
-     AND pm.username = p_username
-     AND m.scheduled_time > p_start - interval '1 hour'   -- a match lasts one hour
-     AND m.scheduled_time < p_end
-     AND NOT m.completed
-     AND NOT EXISTS (SELECT 1 FROM teams_in_match tm WHERE tm.match_id = m.match_id AND tm.winner IS NOT NULL);
-  GET DIAGNOSTICS p_removed = ROW_COUNT;
+  -- 1. leadership
+  IF v_led IS NOT NULL THEN
+    IF p_new_leader IS NULL THEN
+      SELECT m.username INTO p_new_leader
+        FROM member m JOIN player p USING (username)
+       WHERE m.team_name = v_led AND m.status = 'accepted' AND p.status = 'active'
+         AND NOT EXISTS (SELECT 1 FROM banned_users b WHERE b.username = m.username
+                           AND b.end_date > least(p_start, localtimestamp) AND b.start_date < p_end)
+       ORDER BY p.points DESC, m.username
+       LIMIT 1;
+    ELSIF NOT EXISTS (SELECT 1 FROM member m JOIN player p USING (username)
+                       WHERE m.username = p_new_leader AND m.team_name = v_led AND m.status = 'accepted'
+                         AND p.status = 'active') THEN
+      RAISE EXCEPTION '% is not a member of %', p_new_leader, v_led;
+    ELSIF EXISTS (SELECT 1 FROM banned_users b WHERE b.username = p_new_leader
+                    AND b.end_date > least(p_start, localtimestamp) AND b.start_date < p_end) THEN
+      RAISE EXCEPTION '% is banned during this ban too and cannot lead %', p_new_leader, v_led;
+    END IF;
+    IF p_new_leader IS NOT NULL THEN
+      CALL sp_transfer_leadership(p_username, p_new_leader);
+    END IF;
+  END IF;
+  v_team := coalesce(v_led, (SELECT team_name FROM member WHERE username = p_username AND status = 'accepted'));
+
+  -- a ban that starts later takes effect then: from its start the player counts as out of the team
+  -- (is_banned), and their lineup places are refilled whenever a lineup is topped up or checked
+  IF p_start > localtimestamp THEN
+    RETURN;
+  END IF;
+
+  -- 2. tournament lineups: every match without a result, whatever its date (rounds completed early included)
+  WITH gone AS (
+    DELETE FROM players_in_match pm
+     USING teams_in_match tm
+     WHERE pm.match_id = tm.match_id
+       AND pm.username = p_username
+       AND tm.winner IS NULL
+    RETURNING pm.match_id)
+  SELECT array_agg(match_id) INTO v_ids FROM gone;
+  p_removed := coalesce(cardinality(v_ids), 0);
+  IF v_team IS NOT NULL THEN
+    FOR i IN 1 .. p_removed LOOP
+      CALL sp_auto_lineup(v_ids[i], v_team);
+      IF lineup_count(v_ids[i], v_team) < (SELECT g.team_size FROM "match" m JOIN game g ON g.game_name = m.game
+                                             WHERE m.match_id = v_ids[i]) THEN
+        p_short := p_short + 1;
+      END IF;
+    END LOOP;
+  END IF;
+
+  -- friendly lineups: every friendly without a result, started early or not
+  WITH gone AS (
+    DELETE FROM players_in_friendly pf
+     USING friendly_match f
+     WHERE pf.friendly_id = f.friendly_id
+       AND pf.username = p_username
+       AND f.status IN ('invited', 'accepted') AND f.result_status IS NULL
+    RETURNING pf.friendly_id, pf.team_name)
+  SELECT array_agg(friendly_id), array_agg(team_name) INTO v_ids, v_teams FROM gone;
+  FOR i IN 1 .. coalesce(cardinality(v_ids), 0) LOOP
+    p_removed := p_removed + 1;
+    CALL sp_auto_friendly_lineup(v_ids[i], v_teams[i]);
+    IF friendly_lineup_count(v_ids[i], v_teams[i]) < (SELECT g.team_size FROM friendly_match f
+                                                        JOIN game g ON g.game_name = f.game
+                                                       WHERE f.friendly_id = v_ids[i]) THEN
+      p_short := p_short + 1;
+    END IF;
+  END LOOP;
 END $$;
 --> statement-breakpoint
 
@@ -834,7 +948,7 @@ END $$;
 -- even mid-tournament). They also leave their team or drop their join request. The account is kept with
 -- status 'deleted' and renamed Deleted_Account_<n>, so past results keep a row for it while its username and
 -- email are free for a new account; it can no longer log in.
--- A team left with no one in a match gets its lineup picked again; otherwise the leader completes it.
+-- The team's lineups in those matches are topped up from its free players (sp_auto_lineup).
 -- Returns how many lineup spots were removed.
 CREATE OR REPLACE PROCEDURE sp_delete_account(p_username varchar, INOUT p_removed int DEFAULT 0)
 LANGUAGE plpgsql AS $$
@@ -852,7 +966,7 @@ BEGIN
   END IF;
   SELECT team_name INTO v_team FROM member WHERE username = p_username AND status = 'accepted';
 
-  -- as sp_ban_user does, with a ban that never ends
+  -- matches not played yet (a match lasts one hour); matches already played keep the player's result
   WITH gone AS (
     DELETE FROM players_in_match pm
      USING "match" m
@@ -1216,23 +1330,41 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- A team's lineup for a new match, picked for it: the players it fielded in this game in its previous
+-- How many players of a team are in the lineup of a match (a player banned now does not count).
+CREATE OR REPLACE FUNCTION lineup_count(p_match int, p_team varchar) RETURNS int
+LANGUAGE sql STABLE AS $$
+  SELECT count(*)::int FROM players_in_match
+   WHERE match_id = p_match
+     AND username IN (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
+                      UNION ALL SELECT username FROM leader WHERE team_name = p_team)
+     AND NOT is_banned(username)
+$$;
+--> statement-breakpoint
+
+-- A team's lineup for a match, picked for it: the players it fielded in this game in its previous
 -- round of the tournament, topped up with its highest-ranked players (most points first); all of them able
--- to play then: not banned at the match time and, in an alliance tournament, not already in another game of it.
--- A team that already has players in the match keeps them. With fewer players available than the game
--- needs, the lineup stays short for the leader to complete. The leader can change it with sp_set_lineup.
+-- to play: not banned now (is_banned) and, in an alliance tournament, not already in another game of it.
+-- Players already in the lineup stay, except those banned now, who give up their places; only the missing
+-- places are filled. With
+-- fewer players available than the game needs, the lineup stays short. The leader can change it with sp_set_lineup.
 CREATE OR REPLACE PROCEDURE sp_auto_lineup(p_match int, p_team varchar)
 LANGUAGE plpgsql AS $$
 DECLARE
   m "match"%ROWTYPE;
   v_size int;
+  v_have int;
 BEGIN
   SELECT * INTO m FROM "match" WHERE match_id = p_match;
   SELECT team_size INTO v_size FROM game WHERE game_name = m.game;
-  IF NOT FOUND OR EXISTS (SELECT 1 FROM players_in_match pm
-                           JOIN (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
-                                 UNION ALL SELECT username FROM leader WHERE team_name = p_team) t USING (username)
-                          WHERE pm.match_id = p_match) THEN
+  IF NOT FOUND OR EXISTS (SELECT 1 FROM teams_in_match WHERE match_id = p_match AND winner IS NOT NULL) THEN
+    RETURN;
+  END IF;
+  DELETE FROM players_in_match
+   WHERE match_id = p_match AND is_banned(username)
+     AND username IN (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
+                      UNION ALL SELECT username FROM leader WHERE team_name = p_team);
+  v_have := lineup_count(p_match, p_team);
+  IF v_have >= v_size THEN
     RETURN;
   END IF;
   INSERT INTO players_in_match (match_id, username)
@@ -1240,8 +1372,8 @@ BEGIN
     FROM (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
           UNION ALL SELECT username FROM leader WHERE team_name = p_team) x
     JOIN player p USING (username)
-   WHERE NOT EXISTS (SELECT 1 FROM banned_users b WHERE b.username = x.username
-                       AND m.scheduled_time BETWEEN b.start_date AND b.end_date)
+   WHERE NOT EXISTS (SELECT 1 FROM players_in_match pm WHERE pm.match_id = p_match AND pm.username = x.username)
+     AND NOT is_banned(x.username)
      AND NOT EXISTS (SELECT 1 FROM players_in_match pm JOIN "match" o USING (match_id)
                       WHERE pm.username = x.username AND o.tournament_id = m.tournament_id AND o.game <> m.game
                         AND EXISTS (SELECT 1 FROM alliance_tournament a WHERE a.tournament_id = m.tournament_id))
@@ -1253,14 +1385,16 @@ BEGIN
                  AND p_team IN (tm.team1, tm.team2)
                ORDER BY o.round DESC, o.scheduled_time DESC LIMIT 1)) DESC,
             p.points DESC, x.username
-   LIMIT v_size;
+   LIMIT v_size - v_have;
 END $$;
 --> statement-breakpoint
 
--- Players a team can field: its leader and accepted members.
+-- Players a team can field: its leader and accepted members, leaving out those banned now.
 CREATE OR REPLACE FUNCTION team_player_count(p_team varchar) RETURNS int LANGUAGE sql STABLE AS $$
-  SELECT ((SELECT count(*) FROM leader WHERE team_name = p_team)
-        + (SELECT count(*) FROM member WHERE team_name = p_team AND status = 'accepted'))::int
+  SELECT count(*)::int
+    FROM (SELECT username FROM leader WHERE team_name = p_team
+          UNION ALL SELECT username FROM member WHERE team_name = p_team AND status = 'accepted') x
+   WHERE NOT is_banned(x.username)
 $$;
 --> statement-breakpoint
 
@@ -1693,11 +1827,11 @@ END $$;
 --> statement-breakpoint
 
 -- Organizer marks every match of the current round that has no result yet as completed, so the
--- results can be recorded at once instead of waiting for the scheduled times. Both teams need full
--- lineups first, because a result cannot be recorded without them.
+-- results can be recorded at once instead of waiting for the scheduled times. Short lineups are topped up
+-- first; a match where neither team can field a full lineup stops it (a single short team forfeits later).
 CREATE OR REPLACE PROCEDURE sp_complete_round(p_organizer varchar, p_tournament int, INOUT p_completed int DEFAULT NULL)
 LANGUAGE plpgsql AS $$
-DECLARE v_round int; v_short text;
+DECLARE v_round int; v_short text; r record;
 BEGIN
   PERFORM 1 FROM tournament WHERE tournament_id = p_tournament AND organizer_name = p_organizer FOR UPDATE;
   IF NOT FOUND THEN
@@ -1711,12 +1845,18 @@ BEGIN
               WHERE m.tournament_id = p_tournament AND d.status = 'pending') THEN
     RAISE EXCEPTION 'Decide the pending disputes of % first', tournament_label(p_tournament);
   END IF;
+  -- short lineups are topped up; a team still short forfeits when its result is recorded
+  FOR r IN SELECT tm.* FROM "match" m JOIN teams_in_match tm USING (match_id)
+            WHERE m.tournament_id = p_tournament AND m.round = v_round AND tm.winner IS NULL LOOP
+    CALL sp_auto_lineup(r.match_id, r.team1);
+    CALL sp_auto_lineup(r.match_id, r.team2);
+  END LOOP;
   SELECT string_agg(m.match_name, ', ' ORDER BY m.match_name) INTO v_short
     FROM "match" m JOIN teams_in_match tm USING (match_id) JOIN game g ON g.game_name = m.game
    WHERE m.tournament_id = p_tournament AND m.round = v_round AND tm.winner IS NULL
-     AND (SELECT count(*) FROM players_in_match pm WHERE pm.match_id = m.match_id) <> 2 * g.team_size;
+     AND lineup_count(m.match_id, tm.team1) < g.team_size AND lineup_count(m.match_id, tm.team2) < g.team_size;
   IF v_short IS NOT NULL THEN
-    RAISE EXCEPTION 'Both teams need a full lineup first: %', v_short;
+    RAISE EXCEPTION 'Neither team has enough players free to field a full lineup in: %', v_short;
   END IF;
   UPDATE "match" m SET completed = TRUE
     FROM teams_in_match tm
@@ -2023,7 +2163,7 @@ END $$;
 --> statement-breakpoint
 
 -- ---------- friendly lineups ----------
--- Players of a team's friendly lineup who can play: still in the team and not banned at the friendly's time.
+-- Players of a team's friendly lineup who can play: still in the team and not banned now.
 CREATE OR REPLACE FUNCTION friendly_lineup_count(p_friendly int, p_team varchar) RETURNS int
 LANGUAGE plpgsql STABLE AS $$
 BEGIN
@@ -2031,8 +2171,7 @@ BEGIN
            WHERE pf.friendly_id = p_friendly AND pf.team_name = p_team
              AND pf.username IN (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
                                  UNION ALL SELECT username FROM leader WHERE team_name = p_team)
-             AND NOT EXISTS (SELECT 1 FROM banned_users b WHERE b.username = pf.username
-                               AND f.scheduled_time BETWEEN b.start_date AND b.end_date))::int;
+             AND NOT is_banned(pf.username))::int;
 END $$;
 --> statement-breakpoint
 
@@ -2056,15 +2195,25 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- A team's lineup for a friendly, picked for it: its best players (most points first) who are not banned at
--- the friendly's time. A team that already has a lineup keeps it.
+-- A team's lineup for a friendly, picked for it: its best players (most points first) who are not banned now.
+-- Players already in its lineup stay, except those banned now; only missing places are filled.
 CREATE OR REPLACE PROCEDURE sp_auto_friendly_lineup(p_friendly int, p_team varchar)
 LANGUAGE plpgsql AS $$
 DECLARE
   f record;
+  v_size int;
+  v_have int;
 BEGIN
   SELECT * INTO f FROM friendly_match WHERE friendly_id = p_friendly;
-  IF EXISTS (SELECT 1 FROM players_in_friendly WHERE friendly_id = p_friendly AND team_name = p_team) THEN
+  v_size := (SELECT team_size FROM game WHERE game_name = f.game);
+  -- players who left the team or are banned now give up their places
+  DELETE FROM players_in_friendly pf
+   WHERE pf.friendly_id = p_friendly AND pf.team_name = p_team
+     AND (pf.username NOT IN (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
+                              UNION ALL SELECT username FROM leader WHERE team_name = p_team)
+          OR is_banned(pf.username));
+  v_have := (SELECT count(*) FROM players_in_friendly WHERE friendly_id = p_friendly AND team_name = p_team);
+  IF v_have >= v_size THEN
     RETURN;
   END IF;
   INSERT INTO players_in_friendly (friendly_id, username, team_name)
@@ -2072,10 +2221,10 @@ BEGIN
     FROM (SELECT username FROM member WHERE team_name = p_team AND status = 'accepted'
           UNION ALL SELECT username FROM leader WHERE team_name = p_team) x
     JOIN player p USING (username)
-   WHERE NOT EXISTS (SELECT 1 FROM banned_users b WHERE b.username = x.username
-                       AND f.scheduled_time BETWEEN b.start_date AND b.end_date)
+   WHERE NOT EXISTS (SELECT 1 FROM players_in_friendly pf WHERE pf.friendly_id = p_friendly AND pf.username = x.username)
+     AND NOT is_banned(x.username)
    ORDER BY p.points DESC, x.username
-   LIMIT (SELECT team_size FROM game WHERE game_name = f.game);
+   LIMIT v_size - v_have;
 END $$;
 --> statement-breakpoint
 
@@ -2109,11 +2258,9 @@ BEGIN
                               UNION ALL SELECT username FROM leader WHERE team_name = v_team)) THEN
     RAISE EXCEPTION 'Every player must belong to team %', v_team;
   END IF;
-  IF EXISTS (SELECT 1 FROM unnest(p_players) x JOIN banned_users b ON b.username = x
-              WHERE f.scheduled_time BETWEEN b.start_date AND b.end_date) THEN
-    RAISE EXCEPTION '% is banned at the time of this friendly',
-      (SELECT x FROM unnest(p_players) x JOIN banned_users b ON b.username = x
-        WHERE f.scheduled_time BETWEEN b.start_date AND b.end_date LIMIT 1);
+  IF EXISTS (SELECT 1 FROM unnest(p_players) x WHERE is_banned(x)) THEN
+    RAISE EXCEPTION '% is banned and cannot play until the ban ends',
+      (SELECT x FROM unnest(p_players) x WHERE is_banned(x) LIMIT 1);
   END IF;
   DELETE FROM players_in_friendly WHERE friendly_id = p_friendly AND team_name = v_team;
   INSERT INTO players_in_friendly (friendly_id, username, team_name) SELECT p_friendly, unnest(p_players), v_team;

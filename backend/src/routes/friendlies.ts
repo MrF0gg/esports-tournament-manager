@@ -55,7 +55,7 @@ friendlyRouter.get("/leader/friendlies", leader, handle(async (req) => {
            (SELECT team_size FROM game WHERE game_name = x.game) AS "playersNeeded",
            friendly_lineup_count(x.id, $1) AS "playersReady",
            coalesce((SELECT array_agg(username ORDER BY username) FROM players_in_friendly
-                      WHERE friendly_id = x.id AND team_name = $1), '{}') AS "lineup",
+                      WHERE friendly_id = x.id AND team_name = $1 AND NOT is_banned(username)), '{}') AS "lineup",
            coalesce((SELECT array_agg(username ORDER BY username) FROM players_in_friendly
                       WHERE friendly_id = x.id AND team_name <> $1), '{}') AS "opponentLineup"
       FROM (${friendlySelect}) AS x

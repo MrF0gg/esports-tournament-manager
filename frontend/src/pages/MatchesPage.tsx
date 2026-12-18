@@ -2,8 +2,8 @@
 import { useState } from "react";
 import { api } from "../lib/apiClient";
 import {
-  Btn, enc, Field, fmtTime, MatchLink, Notice, Page, Panel, Pill, Select, Show, Table,
-  Tabs, Toolbar, useAction, useData, useMe, useTab, useUser, isCompetitor,
+  Btn, enc, Field, fmtTime, MatchLink, Notice, Page, Panel, Pill, RosterChecks, Select, Show, Table,
+  Tabs, Toolbar, useAction, useData, useMe, useTab, useUser, isCompetitor, type RosterPlayer,
 } from "../lib/pageKit";
 import { OrganizerMatches } from "./organizerTools";
 import MatchTable from "../components/matches/MatchTable";
@@ -28,11 +28,12 @@ function MyMatches({ team }: { team?: string }) {
   );
 }
 
-function LineupPicker({ match, roster, onSaved }: { match: any; roster: string[]; onSaved: () => void }) {
+function LineupPicker({ match, roster, onSaved }: { match: any; roster: RosterPlayer[]; onSaved: () => void }) {
   const act = useAction();
   const [chosen, setChosen] = useState<string[]>(match.lineup ?? []);
   const toggle = (u: string) => setChosen(chosen.includes(u) ? chosen.filter((x) => x !== u) : [...chosen, u]);
   const short = chosen.length !== match.playersNeeded;
+  const available = roster.filter((p) => !p.banned).length;
   return (
     <div className="pg-item" style={{ alignItems: "flex-start", flexDirection: "column" }}>
       <div>
@@ -40,17 +41,13 @@ function LineupPicker({ match, roster, onSaved }: { match: any; roster: string[]
         <p className="pg-item__desc">{fmtTime(match.scheduledTime)} · {match.game} · pick {match.playersNeeded} players
           {match.status === "awaiting result" && <>{" "}<Pill tone="warn">time passed: the result waits for the lineups</Pill></>}
           {" "}<Pill tone={short ? "warn" : "ok"}>{chosen.length} / {match.playersNeeded} chosen</Pill></p>
-        {roster.length < match.playersNeeded && (
-          <p className="pg-item__desc"><Pill tone="bad">Your team has only {roster.length} players: add members, or (in an alliance
+        {available < match.playersNeeded && (
+          <p className="pg-item__desc"><Pill tone="bad">Your team has only {available} players who can play: add members, or (in an alliance
             tournament) ask your alliance leader to send another team to this game.</Pill></p>
         )}
       </div>
       {act.banner}
-      <div className="pg-checks">
-        {roster.map((u) => (
-          <label key={u}><input type="checkbox" checked={chosen.includes(u)} onChange={() => toggle(u)} />{u}</label>
-        ))}
-      </div>
+      <RosterChecks roster={roster} chosen={chosen} toggle={toggle} />
       <Btn small kind="primary" disabled={act.busy}
         onClick={() => act.run(() => api.post("/leader/lineups", { matchId: match.id, players: chosen }), "Lineup saved.", onSaved)}>Save lineup</Btn>
     </div>
@@ -62,8 +59,8 @@ function LineupPicker({ match, roster, onSaved }: { match: any; roster: string[]
 function Lineups({ team }: { team: string }) {
   const matches = useData<any[]>("/leader/matches?_end=500");
   const short = useData<any[]>("/leader/short-lineups");
-  const roster = useData<any>(`/teams/${enc(team)}`);
-  const reload = () => { matches.reload(); short.reload(); };
+  const roster = useData<RosterPlayer[]>("/leader/roster");
+  const reload = () => { matches.reload(); short.reload(); roster.reload(); };
   return (
     <>
       <Show from={short}>{(rows) => rows.length > 0 && (
@@ -82,7 +79,7 @@ function Lineups({ team }: { team: string }) {
           return (
           <Show from={roster}>{(t) => rows.length === 0 ? <p className="pg-empty">No upcoming matches for your team.</p> : (
             <div className="pg-list">
-              {rows.map((m) => <LineupPicker key={m.id} match={m} roster={t.roster.map((p: any) => p.username)} onSaved={reload} />)}
+              {rows.map((m) => <LineupPicker key={m.id} match={m} roster={t} onSaved={reload} />)}
             </div>
           )}</Show>
           );

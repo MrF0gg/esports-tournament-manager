@@ -64,7 +64,8 @@ Role `player`; leadership is checked by the server.
 | `POST /leader/team/disband` | | team becomes `disbanded`: every player leaves, it leaves its alliance, pending registrations are withdrawn, open friendlies cancelled and its invites deleted. Refused while in an unfinished tournament or while it leads an alliance |
 | `GET /leader/matches` (list) | | match rows with `playersNeeded, lineup` |
 | `POST /leader/lineups` | `matchId, players[]` | |
-| `GET /leader/short-lineups` | | `matchId, matchName, scheduledTime, playersNeeded, playersAssigned` for matches lacking players |
+| `GET /leader/short-lineups` | | `matchId, matchName, scheduledTime, playersNeeded, playersAssigned` for matches lacking players (players banned now are not counted) |
+| `GET /leader/roster` | | `username, points, isLeader, banned, bannedUntil`: a player banned now counts as out of the team and cannot be picked for any lineup until the ban ends |
 | `GET /leader/registrations` | | team and alliance registrations with status and `drawn` (matches exist, so no withdrawal) |
 | `POST /leader/registrations` | `tournamentId` | team, or the alliance for alliance tournaments |
 | `DELETE /leader/registrations/:tournamentId` | | withdraws before the start, if no matches are scheduled |
@@ -163,7 +164,8 @@ skip hours in which a team has an accepted friendly.
 | `POST /admin/admins` | `username, email, password` | |
 | `GET /admin/users` (list) | | `username, email, role, banned, date_created` |
 | `PUT /admin/users/:username` | `password` | resets the password; admins cannot change usernames or emails (403) or delete accounts |
-| `POST /admin/ban` | `username, start, end` | `removedFromMatches` |
+| `GET /admin/ban-options/:username` | | `leadsTeam, leadsAlliance, candidates` (members who could lead the team, most points first) |
+| `POST /admin/ban` | `username, start, end`, optional `newLeader` | `removedFromMatches, stillShort, newLeader`. A team leader hands the team to `newLeader` (default: the first candidate) for good; the player leaves every match and friendly lineup without a result (any date), and those lineups are refilled from the team's free players |
 | `GET /admin/bans` (list) | | `username, startDate, endDate, adminName, state` |
 | `DELETE /admin/bans/:username/:startDate` | | lifts a running or future ban |
 | `GET, POST /admin/games` and `GET, PUT, PATCH, DELETE /admin/games/:id` | `game_name, team_size, category, publisher` | `:id` is the game name |

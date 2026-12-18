@@ -2,11 +2,9 @@ import { Ban } from "lucide-react";
 import Table from "../ui/Table";
 import Menus from "../ui/Menus";
 import Modal from "../ui/Modal";
-import FormModal from "../ui/FormModal";
 import { Pagination } from "../ui/TableOperations";
 import BanRow from "./BanRow";
-import { banFields, toBanBody } from "./banForm";
-import { api } from "../../lib/apiClient";
+import BanForm from "./BanForm";
 import { Loading, Notice } from "../../lib/pageKit";
 import { useTableQuery } from "../../hooks/useTableQuery";
 
@@ -15,7 +13,6 @@ function BanTable() {
     defaultSort: "startDate-desc",
     params: { search: "username_like", state: "state" },
   });
-  const fields = banFields(true);
 
   if (isLoading && !bans.length) return <Loading />;
   if (error) return <Notice error>{error}</Notice>;
@@ -29,9 +26,7 @@ function BanTable() {
           </Modal.Open>
         </div>
         <Modal.Window name="ban">
-          <FormModal title="Ban or suspend a player" intro="A banned player cannot log in and is taken out of the lineups of matches during the ban."
-            fields={fields} initial={fields.reduce((o, f) => ({ ...o, [f.name]: f.initial }), {})} submitLabel="Ban player"
-            onSubmit={async (values) => { await api.post("/admin/ban", toBanBody(values)); reload(); }} />
+          <BanForm onDone={reload} />
         </Modal.Window>
       </Modal>
 

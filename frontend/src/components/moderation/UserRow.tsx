@@ -5,7 +5,7 @@ import Modal from "../ui/Modal";
 import FormModal from "../ui/FormModal";
 import { api } from "../../lib/apiClient";
 import { Pill, enc, fmtDay } from "../../lib/pageKit";
-import { banFields, toBanBody } from "./banForm";
+import BanForm from "./BanForm";
 
 function UserRow({ user, onChange }: { user: any; onChange: () => void }) {
   const { username, email, role, date_created: joined, banned, deleted } = user;
@@ -43,10 +43,7 @@ function UserRow({ user, onChange }: { user: any; onChange: () => void }) {
           </Modal.Window>
 
           <Modal.Window name="ban">
-            <FormModal title={`Ban ${username}`} intro="A banned player cannot log in and is taken out of the lineups of matches during the ban."
-              fields={banFields(false)} initial={banFields(false).reduce((o, f) => ({ ...o, [f.name]: (f as any).initial }), {})}
-              submitLabel="Ban player"
-              onSubmit={async (values) => { await api.post("/admin/ban", toBanBody({ ...values, username })); onChange(); }} />
+            <BanForm username={username} onDone={onChange} />
           </Modal.Window>
         </Menus.Menu>
       </Modal>}

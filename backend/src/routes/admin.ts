@@ -1,7 +1,7 @@
 // Admin: accounts, bans, and the global lists of games, venues, sponsors and referees
 import { Router } from "express";
 import { accountEmail, assertUsernameFree, hashPassword } from "../lib/accounts.js";
-import { one } from "../lib/db.js";
+import { many, one } from "../lib/db.js";
 import { ApiError, handle } from "../lib/errors.js";
 import { list } from "../lib/list.js";
 import { callProcedure } from "../lib/procedure.js";
@@ -18,11 +18,33 @@ adminRouter.post("/admin/admins", admin, handle(async (req) => {
 }));
 
 // ---------- bans ----------
+// A banned team leader hands the team to newLeader (default: the active member with the most points who is
+// not banned then); the lineups the player leaves are topped up from the team's free players.
 adminRouter.post("/admin/ban", admin, handle(async (req) => {
-  const b = parse({ username: str(50), start: dateTime, end: dateTime }, req.body);
+  const b = parse({ username: str(50), start: dateTime, end: dateTime, newLeader: optional(str(50)) }, req.body);
   if (b.end <= b.start) throw new ApiError(400, "end must be after start");
-  const out = await callProcedure("sp_ban_user", [currentUser(req).username, b.username, b.start, b.end, null]);
-  return { removedFromMatches: out.p_removed };
+  const out = await callProcedure("sp_ban_user",
+    [currentUser(req).username, b.username, b.start, b.end, b.newLeader ?? null, null, null]);
+  return { removedFromMatches: out.p_removed, stillShort: out.p_short, newLeader: out.p_new_leader };
+}));
+
+// What banning a player would change: the team they lead (if any) and the members who could take it over,
+// best first (the first is the default).
+adminRouter.get("/admin/ban-options/:username", admin, handle(async (req) => {
+  const p = parse({ username: str(50) }, req.params);
+  const row = await one(`
+    SELECT pl.username,
+           (SELECT team_name FROM leader WHERE username = pl.username) AS "leadsTeam",
+           (SELECT a.alliance_name FROM alliance a JOIN leader l ON l.team_name = a.leading_team
+             WHERE l.username = pl.username) AS "leadsAlliance"
+      FROM player pl WHERE pl.username = $1 AND pl.status = 'active'`, [p.username], `No active player ${p.username}`);
+  const candidates = row.leadsTeam ? await many(`
+    SELECT m.username, p.points
+      FROM member m JOIN player p USING (username)
+     WHERE m.team_name = $1 AND m.status = 'accepted' AND p.status = 'active'
+       AND NOT EXISTS (SELECT 1 FROM banned_users b WHERE b.username = m.username AND b.end_date > now())
+     ORDER BY p.points DESC, m.username`, [row.leadsTeam]) : [];
+  return { leadsTeam: row.leadsTeam, leadsAlliance: row.leadsAlliance, candidates };
 }));
 
 adminRouter.get("/admin/bans", admin, handle((req, res) => list(req, res, `
